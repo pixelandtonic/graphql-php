@@ -2,6 +2,11 @@
 
 #### Unreleased
 
+#### 14.11.10.1
+
+Fixed:
+- Denial of Service via quadratic complexity in `OverlappingFieldsCanBeMerged` validation https://github.com/webonyx/graphql-php/security/advisories/GHSA-68jq-c3rv-pcrr
+
 #### 14.11.10
 
 Fixed:
