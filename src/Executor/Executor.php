@@ -12,6 +12,9 @@ use GraphQL\Executor\Promise\PromiseAdapter;
 use GraphQL\Language\AST\DocumentNode;
 use GraphQL\Type\Definition\ResolveInfo;
 use GraphQL\Type\Schema;
+use GraphQL\Utils\Utils;
+use function count;
+use function func_get_args;
 use function is_array;
 use function is_object;
 
@@ -62,6 +65,7 @@ class Executor
 
     /**
      * Set a custom executor implementation factory.
+     * When a caller passes execution options, it receives them as a ninth argument.
      */
     public static function setImplementationFactory(callable $implementationFactory)
     {
@@ -73,6 +77,15 @@ class Executor
      *
      * Always returns ExecutionResult and never throws.
      * All errors which occur during operation execution are collected in `$result->errors`.
+     *
+     * Pass execution options as an array after $fieldResolver. They are not a declared parameter,
+     * so subclasses that override this method with its 14.x signature keep working.
+     *
+     * Available execution options:
+     *
+     * maxCoercionErrors: int
+     *   Variable coercion aborts with an additional error once it finds more errors than this.
+     *   Defaults to 50 (Values::DEFAULT_MAX_ERRORS).
      *
      * @param mixed|null                    $rootValue
      * @param mixed|null                    $contextValue
@@ -92,6 +105,9 @@ class Executor
         $operationName = null,
         ?callable $fieldResolver = null
     ) {
+        $options = func_get_args()[7] ?? [];
+        Utils::invariant(is_array($options), 'Execution options must be an array.');
+
         // TODO: deprecate (just always use SyncAdapter here) and have `promiseToExecute()` for other cases
 
         $promiseAdapter = static::getPromiseAdapter();
@@ -104,7 +120,8 @@ class Executor
             $contextValue,
             $variableValues,
             $operationName,
-            $fieldResolver
+            $fieldResolver,
+            $options
         );
 
         if ($promiseAdapter instanceof SyncPromiseAdapter) {
@@ -120,10 +137,12 @@ class Executor
      *
      * Useful for async PHP platforms.
      *
+     * Pass execution options as an array after $fieldResolver, see execute().
+     *
      * @param mixed|null        $rootValue
      * @param mixed|null        $contextValue
-     * @param array<mixed>|null $variableValues
-     * @param string|null       $operationName
+     * @param array<mixed>|null    $variableValues
+     * @param string|null          $operationName
      *
      * @return Promise
      *
@@ -139,10 +158,12 @@ class Executor
         $operationName = null,
         ?callable $fieldResolver = null
     ) {
+        $options = func_get_args()[8] ?? [];
+        Utils::invariant(is_array($options), 'Execution options must be an array.');
+
         $factory = self::$implementationFactory;
 
-        /** @var ExecutorImplementation $executor */
-        $executor = $factory(
+        $arguments = [
             $promiseAdapter,
             $schema,
             $documentNode,
@@ -150,8 +171,15 @@ class Executor
             $contextValue,
             $variableValues,
             $operationName,
-            $fieldResolver ?? self::$defaultFieldResolver
-        );
+            $fieldResolver ?? self::$defaultFieldResolver,
+        ];
+        // Factories registered for 14.x take eight arguments, so they only receive options when a caller passes some.
+        if (count($options) > 0) {
+            $arguments[] = $options;
+        }
+
+        /** @var ExecutorImplementation $executor */
+        $executor = $factory(...$arguments);
 
         return $executor->doExecute();
     }

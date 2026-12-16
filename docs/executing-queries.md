@@ -17,7 +17,8 @@ $result = GraphQL::executeQuery(
     $variableValues = null,
     $operationName = null,
     $fieldResolver = null,
-    $validationRules = null
+    $validationRules = null,
+    $executionOptions = []
 );
 ```
 
@@ -45,6 +46,7 @@ variableValues | `array` | Map of variable values passed along with query string
 operationName | `string` | Allows the caller to specify which operation in queryString will be run, in cases where queryString contains multiple top-level operations.
 fieldResolver | `callable` | A resolver function to use when one is not provided by the schema. If not provided, the [default field resolver is used](data-fetching.md#default-field-resolver).
 validationRules | `array` | A set of rules for query validation step. The default value is all available rules. Empty array would allow skipping query validation (may be convenient for persisted queries which are validated before persisting and assumed valid during execution)
+executionOptions | `array` | Options for the execution step. **maxCoercionErrors** sets how many variable coercion errors are reported before coercion aborts, defaults to **50**. See [security](security.md#variable-coercion-error-limit).
 
 # Using Server
 If you are building HTTP GraphQL API, you may prefer our Standard Server
@@ -106,6 +108,7 @@ persistentQueryLoader | `callable` | A function which is called to fetch actual 
 errorFormatter | `callable` | Custom error formatter. See [error handling docs](error-handling.md#custom-error-handling-and-formatting).
 errorsHandler | `callable` | Custom errors handler. See [error handling docs](error-handling.md#custom-error-handling-and-formatting).
 promiseAdapter | [`PromiseAdapter`](reference.md#graphqlexecutorpromisepromiseadapter) | Required for [Async PHP](data-fetching/#async-php) only.
+executionOptions | `array` | Options for the execution step. **maxCoercionErrors** sets how many variable coercion errors are reported before coercion aborts, defaults to **50**. See [security](security.md#variable-coercion-error-limit).
 
 **Server config instance**
 

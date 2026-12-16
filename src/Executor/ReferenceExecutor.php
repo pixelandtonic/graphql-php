@@ -46,6 +46,7 @@ use function array_merge;
 use function array_reduce;
 use function array_values;
 use function count;
+use function func_get_args;
 use function get_class;
 use function is_array;
 use function is_callable;
@@ -87,7 +88,9 @@ class ReferenceExecutor implements ExecutorImplementation
         ?string $operationName,
         callable $fieldResolver
     ) : ExecutorImplementation {
-        $exeContext = static::buildExecutionContext(
+        // Execution options arrive as an extra argument, so subclasses that override this method with the 14.x signature keep working.
+        $options = func_get_args()[8] ?? [];
+        $arguments = [
             $schema,
             $documentNode,
             $rootValue,
@@ -95,8 +98,14 @@ class ReferenceExecutor implements ExecutorImplementation
             $variableValues,
             $operationName,
             $fieldResolver,
-            $promiseAdapter
-        );
+            $promiseAdapter,
+        ];
+        // Overrides with the 14.x signature may declare their own ninth parameter, so only pass a limit the caller set.
+        if (isset($options['maxCoercionErrors'])) {
+            $arguments[] = (int) $options['maxCoercionErrors'];
+        }
+
+        $exeContext = static::buildExecutionContext(...$arguments);
 
         if (is_array($exeContext)) {
             return new class($promiseAdapter->createFulfilled(new ExecutionResult(null, $exeContext))) implements ExecutorImplementation
@@ -139,7 +148,9 @@ class ReferenceExecutor implements ExecutorImplementation
         ?callable $fieldResolver = null,
         ?PromiseAdapter $promiseAdapter = null
     ) {
-        $errors    = [];
+        // The coercion error limit arrives as an extra argument, so subclasses that override this method with the 14.x signature keep working.
+        $maxCoercionErrors = (int) (func_get_args()[8] ?? Values::DEFAULT_MAX_ERRORS);
+        $errors            = [];
         $fragments = [];
         /** @var OperationDefinitionNode|null $operation */
         $operation                    = null;
@@ -176,7 +187,8 @@ class ReferenceExecutor implements ExecutorImplementation
             [$coercionErrors, $coercedVariableValues] = Values::getVariableValues(
                 $schema,
                 $operation->variableDefinitions ?? [],
-                $rawVariableValues ?? []
+                $rawVariableValues ?? [],
+                $maxCoercionErrors
             );
             if (count($coercionErrors ?? []) === 0) {
                 $variableValues = $coercedVariableValues;

@@ -10,6 +10,7 @@ Fixed:
 - Error columns after lines with multibyte characters https://github.com/webonyx/graphql-php/security/advisories/GHSA-f74w-4g25-pc7p
 - Error locations count only CR, LF and CRLF as line terminators, not U+2028 and U+2029, matching the GraphQL specification and graphql-js https://github.com/webonyx/graphql-php/security/advisories/GHSA-f74w-4g25-pc7p
 - `Source::getLocation()` keeps a position between CR and LF on the preceding line, like graphql-js https://github.com/webonyx/graphql-php/security/advisories/GHSA-f74w-4g25-pc7p
+- Denial of Service via memory exhaustion from many variable coercion errors, fixed by aborting variable coercion after 50 errors by default and cutting the invalid value printed in front of each error reason to 1000 characters, with the error limit configurable through the `maxCoercionErrors` execution option of `GraphQL::executeQuery()`, `Executor::execute()` and `ServerConfig::setExecutionOptions()` https://github.com/webonyx/graphql-php/security/advisories/GHSA-xm5x-qq66-pr94
 
 Added:
 - `Source::getLine()` returns the text of one line https://github.com/webonyx/graphql-php/security/advisories/GHSA-f74w-4g25-pc7p

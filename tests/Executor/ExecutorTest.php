@@ -1414,4 +1414,28 @@ class ExecutorTest extends TestCase
             $result->toArray()
         );
     }
+
+    /**
+     * @see https://github.com/webonyx/graphql-php/security/advisories/GHSA-xm5x-qq66-pr94
+     */
+    public function testPassesMaxCoercionErrors() : void
+    {
+        $schema = new Schema([
+            'query' => new ObjectType([
+                'name'   => 'Query',
+                'fields' => [
+                    'test' => [
+                        'type' => Type::string(),
+                        'args' => ['arg' => Type::int()],
+                    ],
+                ],
+            ]),
+        ]);
+        $document = Parser::parse('query($a: Int!, $b: Int!) { a: test(arg: $a) b: test(arg: $b) }');
+
+        $result = Executor::execute($schema, $document, null, null, null, null, null, ['maxCoercionErrors' => 1]);
+
+        self::assertCount(2, $result->errors);
+        self::assertSame('Too many errors processing variables, error limit reached. Execution aborted.', $result->errors[1]->getMessage());
+    }
 }

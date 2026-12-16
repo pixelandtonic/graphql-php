@@ -38,6 +38,7 @@ use SplQueue;
 use stdClass;
 use Throwable;
 use function count;
+use function func_get_args;
 use function is_array;
 use function is_string;
 use function sprintf;
@@ -64,6 +65,9 @@ class CoroutineExecutor implements Runtime, ExecutorImplementation
 
     /** @var mixed|null */
     private $rawVariableValues;
+
+    /** @var int */
+    private $maxCoercionErrors;
 
     /** @var mixed|null */
     private $variableValues;
@@ -103,7 +107,8 @@ class CoroutineExecutor implements Runtime, ExecutorImplementation
         $contextValue,
         $rawVariableValues,
         ?string $operationName,
-        callable $fieldResolver
+        callable $fieldResolver,
+        array $options = []
     ) {
         if (self::$undefined === null) {
             self::$undefined = Utils::undefined();
@@ -120,6 +125,7 @@ class CoroutineExecutor implements Runtime, ExecutorImplementation
         $this->rawVariableValues = $rawVariableValues;
         $this->documentNode      = $documentNode;
         $this->operationName     = $operationName;
+        $this->maxCoercionErrors = (int) ($options['maxCoercionErrors'] ?? Values::DEFAULT_MAX_ERRORS);
     }
 
     public static function create(
@@ -132,6 +138,9 @@ class CoroutineExecutor implements Runtime, ExecutorImplementation
         ?string $operationName,
         callable $fieldResolver
     ) {
+        // Execution options arrive as an extra argument, so subclasses that override this method with the 14.x signature keep working.
+        $options = func_get_args()[8] ?? [];
+
         return new static(
             $promiseAdapter,
             $schema,
@@ -140,7 +149,8 @@ class CoroutineExecutor implements Runtime, ExecutorImplementation
             $contextValue,
             $variableValues,
             $operationName,
-            $fieldResolver
+            $fieldResolver,
+            $options
         );
     }
 
@@ -189,7 +199,8 @@ class CoroutineExecutor implements Runtime, ExecutorImplementation
         [$errors, $coercedVariableValues] = Values::getVariableValues(
             $this->schema,
             $this->collector->operation->variableDefinitions ?? [],
-            $this->rawVariableValues ?? []
+            $this->rawVariableValues ?? [],
+            $this->maxCoercionErrors
         );
 
         if (count($errors ?? []) > 0) {

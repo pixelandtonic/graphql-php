@@ -33,6 +33,9 @@ class QueryComplexity extends QuerySecurityRule
     /** @var mixed[]|null */
     private $rawVariableValues = [];
 
+    /** @var int */
+    private $maxCoercionErrors = Values::DEFAULT_MAX_ERRORS;
+
     /** @var ArrayObject */
     private $variableDefs;
 
@@ -190,7 +193,8 @@ class QueryComplexity extends QuerySecurityRule
             [$errors, $variableValues] = Values::getVariableValues(
                 $this->context->getSchema(),
                 $this->variableDefs,
-                $this->getRawVariableValues()
+                $this->getRawVariableValues(),
+                $this->maxCoercionErrors
             );
             if (count($errors ?? []) > 0) {
                 throw new Error(implode(
@@ -235,6 +239,16 @@ class QueryComplexity extends QuerySecurityRule
         $this->rawVariableValues = $rawVariableValues ?? [];
     }
 
+    public function getMaxCoercionErrors() : int
+    {
+        return $this->maxCoercionErrors;
+    }
+
+    public function setMaxCoercionErrors(int $maxCoercionErrors) : void
+    {
+        $this->maxCoercionErrors = $maxCoercionErrors;
+    }
+
     private function buildFieldArguments(FieldNode $node)
     {
         $rawVariableValues = $this->getRawVariableValues();
@@ -247,7 +261,8 @@ class QueryComplexity extends QuerySecurityRule
             [$errors, $variableValues] = Values::getVariableValues(
                 $this->context->getSchema(),
                 $this->variableDefs,
-                $rawVariableValues
+                $rawVariableValues,
+                $this->maxCoercionErrors
             );
 
             if (count($errors ?? []) > 0) {

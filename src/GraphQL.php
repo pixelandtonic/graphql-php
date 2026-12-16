@@ -21,9 +21,13 @@ use GraphQL\Type\Definition\Type;
 use GraphQL\Type\Schema as SchemaType;
 use GraphQL\Validator\DocumentValidator;
 use GraphQL\Validator\Rules\QueryComplexity;
+use GraphQL\Utils\Utils;
 use GraphQL\Validator\Rules\ValidationRule;
+use function array_reverse;
 use function array_values;
 use function count;
+use function func_get_args;
+use function is_array;
 use function trigger_error;
 use const E_USER_DEPRECATED;
 
@@ -69,12 +73,16 @@ class GraphQL
      *    A set of rules for query validation step. Default value is all available rules.
      *    Empty array would allow to skip query validation (may be convenient for persisted
      *    queries which are validated before persisting and assumed valid during execution)
+     * executionOptions:
+     *    Options for the execution step, see Executor::execute(). Pass them as an array after
+     *    $validationRules. They are not a declared parameter, so subclasses that override this
+     *    method with its 14.x signature keep working.
      *
-     * @param string|DocumentNode $source
-     * @param mixed               $rootValue
-     * @param mixed               $contextValue
-     * @param mixed[]|null        $variableValues
-     * @param ValidationRule[]    $validationRules
+     * @param string|DocumentNode  $source
+     * @param mixed                $rootValue
+     * @param mixed                $contextValue
+     * @param mixed[]|null         $variableValues
+     * @param ValidationRule[]     $validationRules
      *
      * @api
      */
@@ -88,6 +96,9 @@ class GraphQL
         ?callable $fieldResolver = null,
         ?array $validationRules = null
     ) : ExecutionResult {
+        $executionOptions = func_get_args()[8] ?? [];
+        Utils::invariant(is_array($executionOptions), 'Execution options must be an array.');
+
         $promiseAdapter = new SyncPromiseAdapter();
 
         $promise = self::promiseToExecute(
@@ -99,7 +110,8 @@ class GraphQL
             $variableValues,
             $operationName,
             $fieldResolver,
-            $validationRules
+            $validationRules,
+            $executionOptions
         );
 
         return $promiseAdapter->wait($promise);
@@ -108,6 +120,8 @@ class GraphQL
     /**
      * Same as executeQuery(), but requires PromiseAdapter and always returns a Promise.
      * Useful for Async PHP platforms.
+     *
+     * Pass execution options as an array after $validationRules, see executeQuery().
      *
      * @param string|DocumentNode   $source
      * @param mixed                 $rootValue
@@ -128,6 +142,9 @@ class GraphQL
         ?callable $fieldResolver = null,
         ?array $validationRules = null
     ) : Promise {
+        $executionOptions = func_get_args()[9] ?? [];
+        Utils::invariant(is_array($executionOptions), 'Execution options must be an array.');
+
         try {
             if ($source instanceof DocumentNode) {
                 $documentNode = $source;
@@ -135,22 +152,35 @@ class GraphQL
                 $documentNode = Parser::parse(new Source($source ?? '', 'GraphQL'));
             }
 
-            // FIXME
-            if (count($validationRules ?? []) === 0) {
-                /** @var QueryComplexity $queryComplexity */
-                $queryComplexity = DocumentValidator::getRule(QueryComplexity::class);
-                $queryComplexity->setRawVariableValues($variableValues);
-            } else {
-                foreach ($validationRules as $rule) {
-                    if (! ($rule instanceof QueryComplexity)) {
-                        continue;
-                    }
-
-                    $rule->setRawVariableValues($variableValues);
+            /** @var QueryComplexity[] $queryComplexityRules */
+            $queryComplexityRules = [];
+            // Configure every QueryComplexity rule that validation runs, including subclasses registered under their own name.
+            foreach ($validationRules ?? DocumentValidator::allRules() as $rule) {
+                if (! ($rule instanceof QueryComplexity)) {
+                    continue;
                 }
+
+                $rule->setRawVariableValues($variableValues);
+                $queryComplexityRules[] = $rule;
             }
 
-            $validationErrors = DocumentValidator::validate($schema, $documentNode, $validationRules);
+            // Apply the coercion error limit to this validation only, and keep the rules' own limit otherwise.
+            $previousMaxCoercionErrors = [];
+            try {
+                if (isset($executionOptions['maxCoercionErrors'])) {
+                    foreach ($queryComplexityRules as $index => $rule) {
+                        $previousMaxCoercionErrors[$index] = $rule->getMaxCoercionErrors();
+                        $rule->setMaxCoercionErrors((int) $executionOptions['maxCoercionErrors']);
+                    }
+                }
+
+                $validationErrors = DocumentValidator::validate($schema, $documentNode, $validationRules);
+            } finally {
+                // Restore in reverse order, so a rule listed twice ends with its original limit.
+                foreach (array_reverse($previousMaxCoercionErrors, true) as $index => $maxCoercionErrors) {
+                    $queryComplexityRules[$index]->setMaxCoercionErrors($maxCoercionErrors);
+                }
+            }
 
             if (count($validationErrors) > 0) {
                 return $promiseAdapter->createFulfilled(
@@ -166,7 +196,8 @@ class GraphQL
                 $context,
                 $variableValues,
                 $operationName,
-                $fieldResolver
+                $fieldResolver,
+                $executionOptions
             );
         } catch (Error $e) {
             return $promiseAdapter->createFulfilled(
