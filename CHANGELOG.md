@@ -1,6 +1,6 @@
 # Changelog
 
-#### Unreleased
+#### 14.11.10.2
 
 Fixed:
 - Denial of Service via stack overflow from deeply nested documents in the parser, fixed by limiting recursion to 256 levels by default, configurable through the `recursionLimit` parser option https://github.com/webonyx/graphql-php/security/advisories/GHSA-r7cg-qjjm-xhqq
