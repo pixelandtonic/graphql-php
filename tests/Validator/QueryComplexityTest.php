@@ -279,6 +279,51 @@ class QueryComplexityTest extends QuerySecurityTestCase
     }
 
     /**
+     * @see https://github.com/webonyx/graphql-php/security/advisories/GHSA-7xh5-44rv-4vr4
+     */
+    public function testCoercesVariablesOncePerOperation() : void
+    {
+        $coercions  = 0;
+        $countedInt = new CustomScalarType([
+            'name' => 'CountedInt',
+            'serialize' => static function ($value) {
+                return $value;
+            },
+            'parseValue' => static function ($value) use (&$coercions) {
+                ++$coercions;
+
+                return $value;
+            },
+            'parseLiteral' => [Type::int(), 'parseLiteral'],
+        ]);
+        $schema     = new Schema([
+            'query' => new ObjectType([
+                'name' => 'Query',
+                'fields' => [
+                    'plain' => [
+                        'type' => Type::string(),
+                        'args' => ['ids' => Type::listOf($countedInt)],
+                        'complexity' => static function () : int {
+                            return 1;
+                        },
+                    ],
+                ],
+            ]),
+        ]);
+        $fields     = implode(' ', array_map(static function (int $i) : string {
+            return "f{$i}: plain(ids: \$v) @include(if: true)";
+        }, range(0, 99)));
+        $rule       = new QueryComplexity(1000);
+        $rule->setRawVariableValues(['v' => array_fill(0, 100, 1)]);
+
+        $errors = DocumentValidator::validate($schema, Parser::parse("query (\$v: [CountedInt]) { {$fields} }"), [$rule]);
+
+        self::assertSame([], $errors);
+        self::assertSame(100, $rule->getQueryComplexity());
+        self::assertSame(100, $coercions);
+    }
+
+    /**
      * Variable coercion errors are reported like other validation errors, with locations, and no complexity error follows them.
      */
     public function testReportsVariableCoercionErrors() : void
