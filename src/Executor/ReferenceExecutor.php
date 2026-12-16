@@ -90,7 +90,7 @@ class ReferenceExecutor implements ExecutorImplementation
     ) : ExecutorImplementation {
         // Execution options arrive as an extra argument, so subclasses that override this method with the 14.x signature keep working.
         $options = func_get_args()[8] ?? [];
-        $exeContext = static::buildExecutionContext(
+        $arguments = [
             $schema,
             $documentNode,
             $rootValue,
@@ -99,8 +99,13 @@ class ReferenceExecutor implements ExecutorImplementation
             $operationName,
             $fieldResolver,
             $promiseAdapter,
-            (int) ($options['maxCoercionErrors'] ?? Values::DEFAULT_MAX_ERRORS)
-        );
+        ];
+        // Overrides with the 14.x signature may declare their own ninth parameter, so only pass a limit the caller set.
+        if (isset($options['maxCoercionErrors'])) {
+            $arguments[] = (int) $options['maxCoercionErrors'];
+        }
+
+        $exeContext = static::buildExecutionContext(...$arguments);
 
         if (is_array($exeContext)) {
             return new class($promiseAdapter->createFulfilled(new ExecutionResult(null, $exeContext))) implements ExecutorImplementation

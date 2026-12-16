@@ -4,12 +4,14 @@ declare(strict_types=1);
 
 namespace GraphQL\Tests;
 
+use Closure;
 use GraphQL\Executor\Promise\Adapter\SyncPromiseAdapter;
 use GraphQL\Executor\Promise\Promise;
 use GraphQL\GraphQL;
 use GraphQL\Type\Definition\ObjectType;
 use GraphQL\Type\Definition\Type;
 use GraphQL\Type\Schema;
+use GraphQL\Validator\DocumentValidator;
 use GraphQL\Validator\Rules\QueryComplexity;
 use PHPUnit\Framework\TestCase;
 use function sprintf;
@@ -65,6 +67,63 @@ class GraphQLTest extends TestCase
 
         GraphQL::executeQuery($schema, '{ test }', null, null, null, null, null, [$rule], ['maxCoercionErrors' => 1]);
         self::assertSame(7, $rule->getMaxCoercionErrors());
+    }
+
+    public function testExecuteQueryRestoresTheLimitOfARuleListedTwice() : void
+    {
+        $schema = new Schema([
+            'query' => new ObjectType([
+                'name'   => 'Query',
+                'fields' => ['test' => Type::string()],
+            ]),
+        ]);
+        $rule   = new QueryComplexity(100);
+        $rule->setMaxCoercionErrors(7);
+
+        GraphQL::executeQuery($schema, '{ test }', null, null, null, null, null, [$rule, $rule], ['maxCoercionErrors' => 1]);
+        self::assertSame(7, $rule->getMaxCoercionErrors());
+    }
+
+    public function testExecuteQueryPassesMaxCoercionErrorsToGlobalQueryComplexitySubclasses() : void
+    {
+        $schema = new Schema([
+            'query' => new ObjectType([
+                'name'   => 'Query',
+                'fields' => [
+                    'test' => [
+                        'type'       => Type::string(),
+                        'args'       => ['arg' => Type::int()],
+                        'complexity' => static function () : int {
+                            return 1;
+                        },
+                    ],
+                ],
+            ]),
+        ]);
+        $rule   = new class(100) extends QueryComplexity {
+        };
+        DocumentValidator::addRule($rule);
+
+        try {
+            $result = GraphQL::executeQuery(
+                $schema,
+                'query($a: Int!, $b: Int!) { a: test(arg: $a) b: test(arg: $b) }',
+                null,
+                null,
+                ['a' => 'x', 'b' => 'y'],
+                null,
+                null,
+                null,
+                ['maxCoercionErrors' => 1]
+            );
+        } finally {
+            Closure::bind(static function (string $name) : void {
+                unset(DocumentValidator::$rules[$name]);
+            }, null, DocumentValidator::class)($rule->getName());
+        }
+
+        self::assertCount(1, $result->errors);
+        self::assertStringEndsWith('Too many errors processing variables, error limit reached. Execution aborted.', $result->errors[0]->getMessage());
     }
 
     public function testExecuteQueryPassesMaxCoercionErrorsToQueryComplexity() : void

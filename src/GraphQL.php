@@ -22,6 +22,7 @@ use GraphQL\Type\Schema as SchemaType;
 use GraphQL\Validator\DocumentValidator;
 use GraphQL\Validator\Rules\QueryComplexity;
 use GraphQL\Validator\Rules\ValidationRule;
+use function array_reverse;
 use function array_values;
 use function count;
 use function trigger_error;
@@ -144,22 +145,14 @@ class GraphQL
 
             /** @var QueryComplexity[] $queryComplexityRules */
             $queryComplexityRules = [];
-
-            // FIXME
-            if (count($validationRules ?? []) === 0) {
-                /** @var QueryComplexity $queryComplexity */
-                $queryComplexity = DocumentValidator::getRule(QueryComplexity::class);
-                $queryComplexity->setRawVariableValues($variableValues);
-                $queryComplexityRules[] = $queryComplexity;
-            } else {
-                foreach ($validationRules as $rule) {
-                    if (! ($rule instanceof QueryComplexity)) {
-                        continue;
-                    }
-
-                    $rule->setRawVariableValues($variableValues);
-                    $queryComplexityRules[] = $rule;
+            // Configure every QueryComplexity rule that validation runs, including subclasses registered under their own name.
+            foreach ($validationRules ?? DocumentValidator::allRules() as $rule) {
+                if (! ($rule instanceof QueryComplexity)) {
+                    continue;
                 }
+
+                $rule->setRawVariableValues($variableValues);
+                $queryComplexityRules[] = $rule;
             }
 
             // Apply the coercion error limit to this validation only, and keep the rules' own limit otherwise.
@@ -174,7 +167,8 @@ class GraphQL
             try {
                 $validationErrors = DocumentValidator::validate($schema, $documentNode, $validationRules);
             } finally {
-                foreach ($previousMaxCoercionErrors as $index => $maxCoercionErrors) {
+                // Restore in reverse order, so a rule listed twice ends with its original limit.
+                foreach (array_reverse($previousMaxCoercionErrors, true) as $index => $maxCoercionErrors) {
                     $queryComplexityRules[$index]->setMaxCoercionErrors($maxCoercionErrors);
                 }
             }
