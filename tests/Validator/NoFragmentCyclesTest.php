@@ -5,11 +5,18 @@ declare(strict_types=1);
 namespace GraphQL\Tests\Validator;
 
 use GraphQL\Error\FormattedError;
+use GraphQL\Language\Parser;
 use GraphQL\Language\SourceLocation;
+use GraphQL\Validator\DocumentValidator;
 use GraphQL\Validator\Rules\NoFragmentCycles;
+use function implode;
+use function str_repeat;
+use const PHP_INT_MAX;
 
 class NoFragmentCyclesTest extends ValidatorTestCase
 {
+    private const FRAGMENT_WITH_THREE_SPREADS = 'fragment F on Dog { ...A ...B ...C } fragment A on Dog { name } fragment B on Dog { name } fragment C on Dog { name }';
+
     // Validate: No circular fragment spreads
 
     /**
@@ -342,5 +349,116 @@ class NoFragmentCyclesTest extends ValidatorTestCase
                 ),
             ]
         );
+    }
+
+    /**
+     * @see https://github.com/webonyx/graphql-php/security/advisories/GHSA-5g6h-mm4j-65qm
+     */
+    public function testAllowsDeepChainsOfFragmentSpreads() : void
+    {
+        // PHP 7.1 crashes parsing much longer documents.
+        $fragments = [];
+        for ($i = 0; $i < 5000; $i++) {
+            $fragments[] = "fragment P{$i} on Dog { ...P" . ($i + 1) . ' }';
+        }
+
+        $errors = DocumentValidator::validate(
+            self::getTestSchema(),
+            Parser::parse(implode(' ', $fragments) . ' fragment P5000 on Dog { name } { dog { ...P0 } }', ['noLocation' => true, 'recursionLimit' => PHP_INT_MAX]),
+            [new NoFragmentCycles()]
+        );
+
+        self::assertSame([], $errors);
+    }
+
+    /**
+     * @see https://github.com/webonyx/graphql-php/security/advisories/GHSA-p6cx-pg5p-h3wc
+     */
+    public function testAbortsLongFragmentCyclesOverFragmentWorkLimit() : void
+    {
+        $fragments = [];
+        for ($i = 0; $i < 10000; $i++) {
+            $fragments[] = "fragment P{$i} on Dog { ...P" . ($i + 1) . ($i >= 9900 ? ' ...P0' : '') . ' }';
+        }
+
+        $errors = DocumentValidator::validate(
+            self::getTestSchema(),
+            Parser::parse(implode(' ', $fragments) . ' fragment P10000 on Dog { name }', ['recursionLimit' => PHP_INT_MAX]),
+            [new NoFragmentCycles()]
+        );
+
+        self::assertCount(4, $errors);
+        self::assertSame('Fragment work limit reached. Validation aborted.', $errors[3]->getMessage());
+    }
+
+    public function testPassesWhenFragmentSpreadsEqualMaxFragmentWork() : void
+    {
+        $errors = DocumentValidator::validate(
+            self::getTestSchema(),
+            Parser::parse(self::FRAGMENT_WITH_THREE_SPREADS),
+            [new NoFragmentCycles()],
+            null,
+            ['maxFragmentWork' => 3]
+        );
+
+        self::assertSame([], $errors);
+    }
+
+    public function testAbortsWhenFragmentSpreadsExceedMaxFragmentWork() : void
+    {
+        $errors = DocumentValidator::validate(
+            self::getTestSchema(),
+            Parser::parse(self::FRAGMENT_WITH_THREE_SPREADS),
+            [new NoFragmentCycles()],
+            null,
+            ['maxFragmentWork' => 2]
+        );
+
+        self::assertCount(1, $errors);
+        self::assertSame('Fragment work limit reached. Validation aborted.', $errors[0]->getMessage());
+    }
+
+    /**
+     * @see https://github.com/webonyx/graphql-php/security/advisories/GHSA-p6cx-pg5p-h3wc
+     */
+    public function testAbbreviatesLongNameOfSelfSpreadFragment() : void
+    {
+        $name = str_repeat('F', 1001);
+
+        $errors = DocumentValidator::validate(
+            self::getTestSchema(),
+            Parser::parse("fragment {$name} on Dog { ...{$name} }"),
+            [new NoFragmentCycles()]
+        );
+
+        self::assertCount(1, $errors);
+        self::assertSame('Cannot spread fragment "' . str_repeat('F', 1000) . '..." within itself.', $errors[0]->getMessage());
+    }
+
+    public function testKeepsCycleErrorsOfShortFragmentNames() : void
+    {
+        self::assertSame(
+            'Cannot spread fragment "A" within itself via B, C.',
+            NoFragmentCycles::cycleErrorMessage('A', ['B', 'C'])
+        );
+    }
+
+    public function testClearsSpreadPathWhenValidationAborts() : void
+    {
+        $rule      = new NoFragmentCycles();
+        $fragments = [];
+        for ($i = 0; $i < 100; $i++) {
+            $fragments[] = "fragment P{$i} on Dog { ...P" . ($i + 1) . ' }';
+        }
+
+        DocumentValidator::validate(
+            self::getTestSchema(),
+            Parser::parse(implode(' ', $fragments) . ' fragment P100 on Dog { name }'),
+            [$rule],
+            null,
+            ['maxFragmentWork' => 50]
+        );
+
+        self::assertSame([], $rule->spreadPath);
     }
 }

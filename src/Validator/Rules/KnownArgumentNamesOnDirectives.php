@@ -67,7 +67,8 @@ class KnownArgumentNamesOnDirectives extends ValidationRule
             );
         }
 
-        $astDefinitions = $context->getDocument()->definitions;
+        $suggestableDirectiveArgs = $directiveArgs;
+        $astDefinitions           = $context->getDocument()->definitions;
         foreach ($astDefinitions as $def) {
             if (! ($def instanceof DirectiveDefinitionNode)) {
                 continue;
@@ -84,10 +85,15 @@ class KnownArgumentNamesOnDirectives extends ValidationRule
             } else {
                 $directiveArgs[$name] = [];
             }
+
+            // Suggesting names an executable document defines would let a request choose the cost of suggestionList().
+            $suggestableDirectiveArgs[$name] = $context instanceof SDLValidationContext
+                ? $directiveArgs[$name]
+                : [];
         }
 
         return [
-            NodeKind::DIRECTIVE => static function (DirectiveNode $directiveNode) use ($directiveArgs, $context) : VisitorOperation {
+            NodeKind::DIRECTIVE => static function (DirectiveNode $directiveNode) use ($directiveArgs, $suggestableDirectiveArgs, $context) : VisitorOperation {
                 $directiveName = $directiveNode->name->value;
                 $knownArgs     = $directiveArgs[$directiveName] ?? null;
 
@@ -101,7 +107,7 @@ class KnownArgumentNamesOnDirectives extends ValidationRule
                         continue;
                     }
 
-                    $suggestions = Utils::suggestionList($argName, $knownArgs);
+                    $suggestions = Utils::suggestionList($argName, $suggestableDirectiveArgs[$directiveName]);
                     $context->reportError(new Error(
                         self::unknownDirectiveArgMessage($argName, $directiveName, $suggestions),
                         [$argNode]

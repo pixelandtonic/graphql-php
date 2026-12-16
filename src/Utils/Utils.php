@@ -16,6 +16,7 @@ use InvalidArgumentException;
 use LogicException;
 use stdClass;
 use Traversable;
+use function abs;
 use function array_keys;
 use function array_map;
 use function array_reduce;
@@ -49,6 +50,7 @@ use function range;
 use function restore_error_handler;
 use function set_error_handler;
 use function sprintf;
+use function strlen;
 use function strtolower;
 use function unpack;
 
@@ -636,9 +638,13 @@ class Utils
     {
         $optionsByDistance = [];
         $threshold         = mb_strlen($input) * 0.4 + 1;
+        $inputLength       = strlen($input);
         foreach ($options as $option) {
             if ($input === $option) {
                 $distance = 0;
+            } elseif (abs(strlen($option) - $inputLength) > $threshold) {
+                // The edit distance is at least the length difference, so skip comparing strings of very different length.
+                continue;
             } else {
                 $distance = (strtolower($input) === strtolower($option)
                     ? 1

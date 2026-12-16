@@ -134,3 +134,23 @@ DocumentValidator::addRule(new DisableIntrospection());
 GraphQL::executeQuery(/*...*/);
 ```
 This will set the rule globally. Alternatively, you can provide validation rules [per execution](executing-queries.md#custom-validation-rules).
+
+# Validation limits
+Validation stops early once a document makes it do too much work, and returns the errors found so far followed by one error that names the limit.
+Pass the limits as an array after the TypeInfo argument of `DocumentValidator::validate()`:
+
+```php
+<?php
+use GraphQL\Validator\DocumentValidator;
+
+$errors = DocumentValidator::validate($schema, $document, null, null, ['maxErrors' => 50]);
+```
+
+Option | Default | Error
+--- | --- | ---
+maxErrors | 100 | `Too many validation errors, error limit reached. Validation aborted.`
+maxFragmentWork | 50000 | `Fragment work limit reached. Validation aborted.`
+maxFieldComparisonWork | 1000000 | `Field comparison work limit reached. Validation aborted.`
+maxFieldConflicts | 100 | `Field conflict limit reached. Validation aborted.`
+
+`OverlappingFieldsCanBeMerged` also stops with `Field comparison depth limit reached. Validation aborted.` once it nests comparisons more than 256 levels deep.

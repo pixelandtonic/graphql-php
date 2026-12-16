@@ -307,7 +307,7 @@ class KnownArgumentNamesTest extends ValidatorTestCase
      */
     public function testMisspelledArgNameIsReportedOnDirectiveDefinedInsideSDL()
     {
-        $this->expectFailsRule(
+        $this->expectSDLErrorsFromRule(
             new KnownArgumentNamesOnDirectives(),
             '
                 type Query {
@@ -316,7 +316,23 @@ class KnownArgumentNamesTest extends ValidatorTestCase
         
                 directive @test(arg: String) on FIELD_DEFINITION
             ',
+            null,
             [$this->unknownDirectiveArg('agr', 'test', ['arg'], 3, 37)]
+        );
+    }
+
+    /**
+     * @see https://github.com/webonyx/graphql-php/security/advisories/GHSA-x958-wpc5-3pwf
+     */
+    public function testSuggestsNoArgsOfDirectiveDefinedInExecutableDocument() : void
+    {
+        $this->expectFailsRule(
+            new KnownArgumentNamesOnDirectives(),
+            '
+                directive @test(arg: String) on FIELD
+                { dog @test(agr: "") }
+            ',
+            [$this->unknownDirectiveArg('agr', 'test', [], 3, 29)]
         );
     }
 
