@@ -21,6 +21,7 @@ use GraphQL\Type\Schema;
 use GraphQL\Validator\DocumentValidator;
 use GraphQL\Validator\Rules\QueryComplexity;
 use PHPUnit\Framework\TestCase;
+use function array_fill;
 use function array_map;
 use function array_merge;
 use function func_get_args;
@@ -243,6 +244,28 @@ class GraphQLTest extends TestCase
             'below the limit' => ['Cheap', ['data' => ['cheap' => null]]],
             'above the limit' => ['Expensive', ['errors' => [['message' => 'Max query complexity should be 10 but got 100.', 'extensions' => ['category' => 'graphql']]]]],
         ];
+    }
+
+    public function testExecuteQueryKeepsTheCoercionLimitOfARuleTakenOutOfValidation() : void
+    {
+        $schema = new Schema([
+            'query' => new ObjectType([
+                'name' => 'Query',
+                'fields' => [
+                    'plain' => [
+                        'type' => Type::string(),
+                        'args' => ['ids' => Type::listOf(Type::int())],
+                    ],
+                ],
+            ]),
+        ]);
+        $rule   = new QueryComplexity(10);
+        $rule->setMaxCoercionErrors(150);
+
+        $result = GraphQL::executeQuery($schema, 'query ($v: [Int]) { plain(ids: $v) @include(if: true) }', null, null, ['v' => array_fill(0, 200, 'x')], null, null, [$rule]);
+
+        self::assertCount(151, $result->errors);
+        self::assertSame('Too many errors processing variables, error limit reached. Execution aborted.', $result->errors[150]->getMessage());
     }
 
     public function testExecuteQueryRejectsComplexityLimitInRuleAndOption() : void

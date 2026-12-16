@@ -35,6 +35,7 @@ use function is_array;
 use function min;
 use function trigger_error;
 use const E_USER_DEPRECATED;
+use const PHP_INT_MAX;
 
 /**
  * This is the primary facade for fulfilling GraphQL operations.
@@ -212,7 +213,8 @@ class GraphQL
             if ($maxQueryComplexity !== 0) {
                 $maxCoercionErrors = $executionOptions['maxCoercionErrors'] ?? null;
                 if ($maxCoercionErrors === null) {
-                    $maxCoercionErrors = Values::DEFAULT_MAX_ERRORS;
+                    // Keep the limit of the rules taken out of validation, and the default for the maxQueryComplexity option.
+                    $maxCoercionErrors = count($complexityRules) > 0 ? PHP_INT_MAX : Values::DEFAULT_MAX_ERRORS;
                     foreach ($complexityRules as $rule) {
                         $maxCoercionErrors = min($maxCoercionErrors, $rule->getMaxCoercionErrors());
                     }
