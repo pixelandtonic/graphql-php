@@ -29,7 +29,6 @@ use function is_object;
 use function is_scalar;
 use function is_string;
 use function mb_strlen;
-use function preg_split;
 use function sprintf;
 use function str_repeat;
 use function strlen;
@@ -111,19 +110,29 @@ class FormattedError
         $lineNum       = (string) $contextLine;
         $nextLineNum   = (string) ($contextLine + 1);
         $padLen        = strlen($nextLineNum);
-        $lines         = preg_split('/\r\n|[\n\r]/', $source->body);
 
-        $lines[0] = self::whitespace($source->locationOffset->column - 1) . $lines[0];
+        $previousLineText = $line >= 2 ? self::lineText($source, $line - 1) : null;
+        $lineText         = self::lineText($source, $line) ?? '';
+        $nextLineText     = self::lineText($source, $line + 1);
 
         $outputLines = [
             sprintf('%s (%s:%s)', $source->name, $contextLine, $contextColumn),
-            $line >= 2 ? (self::lpad($padLen, $prevLineNum) . ': ' . $lines[$line - 2]) : null,
-            self::lpad($padLen, $lineNum) . ': ' . $lines[$line - 1],
+            $previousLineText !== null ? (self::lpad($padLen, $prevLineNum) . ': ' . $previousLineText) : null,
+            self::lpad($padLen, $lineNum) . ': ' . $lineText,
             self::whitespace(2 + $padLen + $contextColumn - 1) . '^',
-            $line < count($lines) ? self::lpad($padLen, $nextLineNum) . ': ' . $lines[$line] : null,
+            $nextLineText !== null ? self::lpad($padLen, $nextLineNum) . ': ' . $nextLineText : null,
         ];
 
         return implode("\n", array_filter($outputLines));
+    }
+
+    private static function lineText(Source $source, int $line) : ?string
+    {
+        $text = $source->getLine($line);
+
+        return $line === 1 && $text !== null
+            ? self::whitespace($source->locationOffset->column - 1) . $text
+            : $text;
     }
 
     /**

@@ -11,6 +11,10 @@ use GraphQL\Language\Parser;
 use GraphQL\Language\Source;
 use GraphQL\Language\SourceLocation;
 use PHPUnit\Framework\TestCase;
+use function ini_set;
+use function mb_substitute_character;
+use function memory_get_usage;
+use function str_repeat;
 
 class PrintErrorTest extends TestCase
 {
@@ -104,5 +108,55 @@ SourceB (2:10)
 ',
             FormattedError::printError($error)
         );
+    }
+
+    public function testPrintsLineSeparatorWithinLine() : void
+    {
+        $error = new Error('After line separator', null, new Source("a\u{2028}*"), [2]);
+
+        self::assertSame("After line separator
+
+GraphQL request (1:3)
+1: a\u{2028}*
+     ^
+", FormattedError::printError($error));
+    }
+
+    /**
+     * @see https://github.com/webonyx/graphql-php/security/advisories/GHSA-f74w-4g25-pc7p
+     *
+     * @runInSeparateProcess
+     */
+    public function testPrintsErrorAfterManyLinesWithinBoundedMemory() : void
+    {
+        $error = new Error('After many lines', null, new Source(str_repeat("\n", 600000) . '*'), [600000]);
+        ini_set('memory_limit', (string) (memory_get_usage() + 16 * 1024 * 1024));
+
+        self::assertSame('After many lines
+
+GraphQL request (600001:1)
+600000: 
+600001: *
+        ^
+', FormattedError::printError($error));
+    }
+
+    public function testPrintsInvalidUtf8AsQuestionMarkUnderAnySubstituteCharacter() : void
+    {
+        $substituteCharacter = mb_substitute_character();
+        mb_substitute_character('none');
+
+        try {
+            $error = new Error('Invalid byte', null, new Source("{ a\xffb }"), [3]);
+
+            self::assertSame('Invalid byte
+
+GraphQL request (1:4)
+1: { a?b }
+      ^
+', FormattedError::printError($error));
+        } finally {
+            mb_substitute_character($substituteCharacter);
+        }
     }
 }
