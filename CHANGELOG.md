@@ -2,6 +2,10 @@
 
 #### Unreleased
 
+Fixed:
+- Denial of Service via stack overflow from deeply nested documents in the parser, fixed by limiting recursion to 256 levels by default, configurable through the `recursionLimit` parser option https://github.com/webonyx/graphql-php/security/advisories/GHSA-r7cg-qjjm-xhqq
+- Stack overflow in validation and execution through deep chains of fragment spreads, fixed by counting the parser `recursionLimit` through fragment spreads. Documents nested deeper than 256 levels this way now fail to parse https://github.com/webonyx/graphql-php/security/advisories/GHSA-cm98-c8j7-cfgv
+
 #### 14.11.10.1
 
 Fixed:

@@ -23,8 +23,12 @@ use GraphQL\Language\SourceLocation;
 use GraphQL\Utils\Utils;
 use PHPUnit\Framework\TestCase;
 use stdClass;
+use function array_map;
 use function file_get_contents;
+use function implode;
+use function range;
 use function sprintf;
+use function str_repeat;
 
 class ParserTest extends TestCase
 {
@@ -772,5 +776,166 @@ GRAPHQL
 
         $this->expectException(SyntaxError::class);
         Parser::constValueLiteral('$foo');
+    }
+
+    /**
+     * @see https://github.com/webonyx/graphql-php/security/advisories/GHSA-r7cg-qjjm-xhqq
+     */
+    public function testRejectsDeeplyNestedLists() : void
+    {
+        $depth = 257;
+        $query = '{ field(arg: ' . str_repeat('[', $depth) . '1' . str_repeat(']', $depth) . ') }';
+
+        $this->expectException(SyntaxError::class);
+        $this->expectExceptionMessage('Recursion depth limit of 256 exceeded');
+        Parser::parse($query);
+    }
+
+    public function testRejectsDeeplyNestedObjects() : void
+    {
+        $depth = 257;
+        $query = '{ field(arg: ' . str_repeat('{a:', $depth) . '1' . str_repeat('}', $depth) . ') }';
+
+        $this->expectException(SyntaxError::class);
+        $this->expectExceptionMessage('Recursion depth limit of 256 exceeded');
+        Parser::parse($query);
+    }
+
+    public function testRejectsDeeplyNestedSelections() : void
+    {
+        $depth = 257;
+        $query = str_repeat('{ a ', $depth) . str_repeat('}', $depth);
+
+        $this->expectException(SyntaxError::class);
+        $this->expectExceptionMessage('Recursion depth limit of 256 exceeded');
+        Parser::parse($query);
+    }
+
+    public function testRejectsDeeplyNestedTypes() : void
+    {
+        $depth = 257;
+        $query = 'query ($var: ' . str_repeat('[', $depth) . 'Int' . str_repeat(']', $depth) . ') { field }';
+
+        $this->expectException(SyntaxError::class);
+        $this->expectExceptionMessage('Recursion depth limit of 256 exceeded');
+        Parser::parse($query);
+    }
+
+    public function testRejectsDeeplyNestedValuesInParseValue() : void
+    {
+        $depth = 257;
+
+        $this->expectException(SyntaxError::class);
+        $this->expectExceptionMessage('Recursion depth limit of 256 exceeded');
+        Parser::parseValue(str_repeat('[', $depth) . '1' . str_repeat(']', $depth));
+    }
+
+    public function testCustomRecursionLimit() : void
+    {
+        $depth = 6;
+        $query = str_repeat('{ a ', $depth) . str_repeat('}', $depth);
+
+        $this->expectException(SyntaxError::class);
+        $this->expectExceptionMessage('Recursion depth limit of 5 exceeded');
+        Parser::parse($query, ['recursionLimit' => 5]);
+    }
+
+    public function testRecursionLimitZeroDisablesCheck() : void
+    {
+        $depth = 500;
+        $query = 'query ($var: ' . str_repeat('[', $depth) . 'Int' . str_repeat(']', $depth) . ') { field }';
+
+        Parser::parse($query, ['recursionLimit' => 0]);
+        $this->addToAssertionCount(1);
+    }
+
+    public function testQueryAtExactLimitPasses() : void
+    {
+        $depth = 5;
+        $query = str_repeat('{ a ', $depth) . str_repeat('}', $depth);
+
+        Parser::parse($query, ['recursionLimit' => $depth]);
+        $this->addToAssertionCount(1);
+    }
+
+    public function testValueLiteralAtExactLimitPasses() : void
+    {
+        $depth = 5;
+        $query = '{ field(arg: ' . str_repeat('[', $depth) . '1' . str_repeat(']', $depth) . ') }';
+
+        Parser::parse($query, ['recursionLimit' => $depth + 2]);
+        $this->addToAssertionCount(1);
+    }
+
+    public function testTypeReferenceAtExactLimitPasses() : void
+    {
+        $depth = 5;
+        $query = 'query ($var: ' . str_repeat('[', $depth) . 'Int' . str_repeat(']', $depth) . ') { field }';
+
+        Parser::parse($query, ['recursionLimit' => $depth + 2]);
+        $this->addToAssertionCount(1);
+    }
+
+    public function testSiblingBranchesDontAccumulate() : void
+    {
+        $limit          = 5;
+        $innerSelection = str_repeat('{ a ', $limit - 1) . str_repeat('}', $limit - 1);
+        $query          = sprintf('{ a %s b %s }', $innerSelection, $innerSelection);
+
+        Parser::parse($query, ['recursionLimit' => $limit]);
+        $this->addToAssertionCount(1);
+    }
+
+    /**
+     * @see https://github.com/webonyx/graphql-php/security/advisories/GHSA-cm98-c8j7-cfgv
+     */
+    public function testRejectsDeepChainsOfFragmentSpreads() : void
+    {
+        $fragments = implode(' ', array_map(static function (int $i) : string {
+            return sprintf('fragment P%d on A { ...P%d }', $i, $i + 1);
+        }, range(0, 4999)));
+
+        $this->expectException(SyntaxError::class);
+        $this->expectExceptionMessage('Recursion depth limit of 256 exceeded');
+        Parser::parse($fragments . ' fragment P5000 on A { f } { a { ...P0 } }');
+    }
+
+    public function testAddsUpRecursionDepthThroughFragmentSpreads() : void
+    {
+        $this->expectException(SyntaxError::class);
+        $this->expectExceptionMessage('Recursion depth limit of 5 exceeded');
+        Parser::parse('{ a { ...F } } fragment F on T { b { ...G } } fragment G on T { c { d } }', ['recursionLimit' => 5]);
+    }
+
+    public function testFragmentSpreadsAtExactLimitPass() : void
+    {
+        Parser::parse('{ a { ...F } } fragment F on T { b { ...G } } fragment G on T { c { d } }', ['recursionLimit' => 6]);
+        $this->addToAssertionCount(1);
+    }
+
+    public function testFragmentsDefinedBeforeTheirSpreadsAddUp() : void
+    {
+        $this->expectException(SyntaxError::class);
+        $this->expectExceptionMessage('Recursion depth limit of 5 exceeded');
+        Parser::parse('fragment G on T { c { d } } fragment F on T { b { ...G } } { a { ...F } }', ['recursionLimit' => 5]);
+    }
+
+    public function testBoundsPathsThroughFragmentCycles() : void
+    {
+        $this->expectException(SyntaxError::class);
+        $this->expectExceptionMessage('Recursion depth limit of 6 exceeded');
+        Parser::parse('fragment F2 on T { ...F0 a { ...F1 } ...F0 x } fragment F1 on T { ...F2 a { ...F1 } x } fragment F0 on T { a { ...F2 } x } { ...F0 }', ['recursionLimit' => 6]);
+    }
+
+    public function testCountsFragmentDepthFromItsOwnSelectionSet() : void
+    {
+        Parser::parse('query Q { a { b { c { d } } } } { e { ...F } } fragment F on T { f }', ['recursionLimit' => 4]);
+        $this->addToAssertionCount(1);
+    }
+
+    public function testLeavesFragmentCyclesToValidation() : void
+    {
+        Parser::parse('{ ...A } fragment A on T { ...B } fragment B on T { ...A }');
+        $this->addToAssertionCount(1);
     }
 }
