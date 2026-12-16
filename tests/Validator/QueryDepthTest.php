@@ -7,6 +7,7 @@ namespace GraphQL\Tests\Validator;
 use GraphQL\Validator\Rules\QueryDepth;
 use function sprintf;
 use function str_replace;
+use const PHP_INT_MAX;
 
 class QueryDepthTest extends QuerySecurityTestCase
 {
@@ -125,6 +126,15 @@ class QueryDepthTest extends QuerySecurityTestCase
         $query = 'query Cyclic { human { ...C } } query Acyclic { human { firstName } } query CyclicThroughOther { human { ...D } } fragment C on Human { ...C } fragment D on Human { ...C }';
 
         $this->assertDocumentValidator($query, 7, [$this->createFormattedError(7, 8), $this->createFormattedError(7, 8)]);
+    }
+
+    public function testReportsFragmentCycleAtTheLargestLimit() : void
+    {
+        $this->assertDocumentValidator(
+            'query { human { ...C } } fragment C on Human { ...C }',
+            PHP_INT_MAX,
+            [$this->createFormattedError(PHP_INT_MAX, PHP_INT_MAX)]
+        );
     }
 
     public function testIsolatesFragmentCycleFromSiblingFragments() : void

@@ -16,6 +16,7 @@ use GraphQL\Language\AST\SelectionSetNode;
 use GraphQL\Validator\ValidationContext;
 use function max;
 use function sprintf;
+use const PHP_INT_MAX;
 
 class QueryDepth extends QuerySecurityRule
 {
@@ -51,13 +52,12 @@ class QueryDepth extends QuerySecurityRule
                     'leave' => function (OperationDefinitionNode $operationDefinition) use ($context) : void {
                         $maxDepth = $this->fieldDepth($operationDefinition);
                         // A fragment cycle is infinitely deep. NoFragmentCycles reports it, unless that rule does not run.
-                        if ($this->fragmentCycleFound) {
-                            $maxDepth = max($maxDepth, $this->getMaxQueryDepth() + 1);
-                        }
-
+                        $cycleFound               = $this->fragmentCycleFound;
                         $this->fragmentCycleFound = false;
-
-                        if ($maxDepth <= $this->getMaxQueryDepth()) {
+                        if ($cycleFound) {
+                            $maxQueryDepth = $this->getMaxQueryDepth();
+                            $maxDepth      = max($maxDepth, $maxQueryDepth === PHP_INT_MAX ? PHP_INT_MAX : $maxQueryDepth + 1);
+                        } elseif ($maxDepth <= $this->getMaxQueryDepth()) {
                             return;
                         }
 
