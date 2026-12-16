@@ -85,7 +85,8 @@ class ReferenceExecutor implements ExecutorImplementation
         $contextValue,
         $variableValues,
         ?string $operationName,
-        callable $fieldResolver
+        callable $fieldResolver,
+        array $options = []
     ) : ExecutorImplementation {
         $exeContext = static::buildExecutionContext(
             $schema,
@@ -95,7 +96,8 @@ class ReferenceExecutor implements ExecutorImplementation
             $variableValues,
             $operationName,
             $fieldResolver,
-            $promiseAdapter
+            $promiseAdapter,
+            (int) ($options['maxCoercionErrors'] ?? Values::DEFAULT_MAX_ERRORS)
         );
 
         if (is_array($exeContext)) {
@@ -137,7 +139,8 @@ class ReferenceExecutor implements ExecutorImplementation
         $rawVariableValues,
         ?string $operationName = null,
         ?callable $fieldResolver = null,
-        ?PromiseAdapter $promiseAdapter = null
+        ?PromiseAdapter $promiseAdapter = null,
+        int $maxCoercionErrors = Values::DEFAULT_MAX_ERRORS
     ) {
         $errors    = [];
         $fragments = [];
@@ -176,7 +179,8 @@ class ReferenceExecutor implements ExecutorImplementation
             [$coercionErrors, $coercedVariableValues] = Values::getVariableValues(
                 $schema,
                 $operation->variableDefinitions ?? [],
-                $rawVariableValues ?? []
+                $rawVariableValues ?? [],
+                $maxCoercionErrors
             );
             if (count($coercionErrors ?? []) === 0) {
                 $variableValues = $coercedVariableValues;

@@ -65,6 +65,9 @@ class CoroutineExecutor implements Runtime, ExecutorImplementation
     /** @var mixed|null */
     private $rawVariableValues;
 
+    /** @var int */
+    private $maxCoercionErrors;
+
     /** @var mixed|null */
     private $variableValues;
 
@@ -103,7 +106,8 @@ class CoroutineExecutor implements Runtime, ExecutorImplementation
         $contextValue,
         $rawVariableValues,
         ?string $operationName,
-        callable $fieldResolver
+        callable $fieldResolver,
+        array $options = []
     ) {
         if (self::$undefined === null) {
             self::$undefined = Utils::undefined();
@@ -120,6 +124,7 @@ class CoroutineExecutor implements Runtime, ExecutorImplementation
         $this->rawVariableValues = $rawVariableValues;
         $this->documentNode      = $documentNode;
         $this->operationName     = $operationName;
+        $this->maxCoercionErrors = (int) ($options['maxCoercionErrors'] ?? Values::DEFAULT_MAX_ERRORS);
     }
 
     public static function create(
@@ -130,7 +135,8 @@ class CoroutineExecutor implements Runtime, ExecutorImplementation
         $contextValue,
         $variableValues,
         ?string $operationName,
-        callable $fieldResolver
+        callable $fieldResolver,
+        array $options = []
     ) {
         return new static(
             $promiseAdapter,
@@ -140,7 +146,8 @@ class CoroutineExecutor implements Runtime, ExecutorImplementation
             $contextValue,
             $variableValues,
             $operationName,
-            $fieldResolver
+            $fieldResolver,
+            $options
         );
     }
 
@@ -189,7 +196,8 @@ class CoroutineExecutor implements Runtime, ExecutorImplementation
         [$errors, $coercedVariableValues] = Values::getVariableValues(
             $this->schema,
             $this->collector->operation->variableDefinitions ?? [],
-            $this->rawVariableValues ?? []
+            $this->rawVariableValues ?? [],
+            $this->maxCoercionErrors
         );
 
         if (count($errors ?? []) > 0) {

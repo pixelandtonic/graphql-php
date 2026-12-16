@@ -69,6 +69,26 @@ GraphQL::executeQuery(/*...*/);
 
 This will set the rule globally. Alternatively, you can provide validation rules [per execution](executing-queries.md#custom-validation-rules).
 
+# Variable coercion error limit
+
+Each variable coercion error uses memory, so a variables payload with many invalid values can exhaust it.
+By default, coercion stops after 50 errors and adds the error `Too many errors processing variables, error limit reached. Execution aborted.`
+Each error message prints the invalid variable value in front of the reason, cut to 1000 characters.
+
+Set the `maxCoercionErrors` execution option to change the limit:
+
+```php
+<?php
+use GraphQL\GraphQL;
+use GraphQL\Server\ServerConfig;
+
+GraphQL::executeQuery($schema, $query, null, null, $variables, null, null, null, ['maxCoercionErrors' => 20]);
+
+ServerConfig::create()->setExecutionOptions(['maxCoercionErrors' => 20]);
+```
+
+`GraphQL::executeQuery()` and `StandardServer` also apply the limit to the variable coercion of the `QueryComplexity` rule.
+
 # Disabling Introspection
 [Introspection](http://graphql.org/learn/introspection/) is a mechanism for fetching schema structure.
 It is used by tools like GraphiQL for auto-completion, query validation, etc.

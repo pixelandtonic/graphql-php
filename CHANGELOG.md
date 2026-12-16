@@ -2,6 +2,9 @@
 
 #### Unreleased
 
+Fixed:
+- Denial of Service via memory exhaustion from many variable coercion errors, fixed by aborting variable coercion after 50 errors by default and cutting the invalid value printed in front of each error reason to 1000 characters, with the error limit configurable through the `maxCoercionErrors` execution option of `GraphQL::executeQuery()`, `Executor::execute()` and `ServerConfig::setExecutionOptions()` https://github.com/webonyx/graphql-php/security/advisories/GHSA-xm5x-qq66-pr94
+
 #### 14.11.10.1
 
 Fixed:

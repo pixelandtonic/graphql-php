@@ -62,6 +62,7 @@ class Executor
 
     /**
      * Set a custom executor implementation factory.
+     * It receives the execution options as its last argument.
      */
     public static function setImplementationFactory(callable $implementationFactory)
     {
@@ -74,10 +75,17 @@ class Executor
      * Always returns ExecutionResult and never throws.
      * All errors which occur during operation execution are collected in `$result->errors`.
      *
+     * Available execution options:
+     *
+     * maxCoercionErrors: int
+     *   Variable coercion aborts with an additional error once it finds more errors than this.
+     *   Defaults to 50 (Values::DEFAULT_MAX_ERRORS).
+     *
      * @param mixed|null                    $rootValue
      * @param mixed|null                    $contextValue
      * @param array<mixed>|ArrayAccess|null $variableValues
      * @param string|null                   $operationName
+     * @param array<string, mixed>          $options
      *
      * @return ExecutionResult|Promise
      *
@@ -90,7 +98,8 @@ class Executor
         $contextValue = null,
         $variableValues = null,
         $operationName = null,
-        ?callable $fieldResolver = null
+        ?callable $fieldResolver = null,
+        array $options = []
     ) {
         // TODO: deprecate (just always use SyncAdapter here) and have `promiseToExecute()` for other cases
 
@@ -104,7 +113,8 @@ class Executor
             $contextValue,
             $variableValues,
             $operationName,
-            $fieldResolver
+            $fieldResolver,
+            $options
         );
 
         if ($promiseAdapter instanceof SyncPromiseAdapter) {
@@ -122,8 +132,9 @@ class Executor
      *
      * @param mixed|null        $rootValue
      * @param mixed|null        $contextValue
-     * @param array<mixed>|null $variableValues
-     * @param string|null       $operationName
+     * @param array<mixed>|null    $variableValues
+     * @param string|null          $operationName
+     * @param array<string, mixed> $options        See execute()
      *
      * @return Promise
      *
@@ -137,7 +148,8 @@ class Executor
         $contextValue = null,
         $variableValues = null,
         $operationName = null,
-        ?callable $fieldResolver = null
+        ?callable $fieldResolver = null,
+        array $options = []
     ) {
         $factory = self::$implementationFactory;
 
@@ -150,7 +162,8 @@ class Executor
             $contextValue,
             $variableValues,
             $operationName,
-            $fieldResolver ?? self::$defaultFieldResolver
+            $fieldResolver ?? self::$defaultFieldResolver,
+            $options
         );
 
         return $executor->doExecute();

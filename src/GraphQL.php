@@ -10,6 +10,7 @@ use GraphQL\Executor\Executor;
 use GraphQL\Executor\Promise\Adapter\SyncPromiseAdapter;
 use GraphQL\Executor\Promise\Promise;
 use GraphQL\Executor\Promise\PromiseAdapter;
+use GraphQL\Executor\Values;
 use GraphQL\Executor\ReferenceExecutor;
 use GraphQL\Experimental\Executor\CoroutineExecutor;
 use GraphQL\Language\AST\DocumentNode;
@@ -69,12 +70,15 @@ class GraphQL
      *    A set of rules for query validation step. Default value is all available rules.
      *    Empty array would allow to skip query validation (may be convenient for persisted
      *    queries which are validated before persisting and assumed valid during execution)
+     * executionOptions:
+     *    Options for the execution step, see Executor::execute().
      *
-     * @param string|DocumentNode $source
-     * @param mixed               $rootValue
-     * @param mixed               $contextValue
-     * @param mixed[]|null        $variableValues
-     * @param ValidationRule[]    $validationRules
+     * @param string|DocumentNode  $source
+     * @param mixed                $rootValue
+     * @param mixed                $contextValue
+     * @param mixed[]|null         $variableValues
+     * @param ValidationRule[]     $validationRules
+     * @param array<string, mixed> $executionOptions
      *
      * @api
      */
@@ -86,7 +90,8 @@ class GraphQL
         $variableValues = null,
         ?string $operationName = null,
         ?callable $fieldResolver = null,
-        ?array $validationRules = null
+        ?array $validationRules = null,
+        array $executionOptions = []
     ) : ExecutionResult {
         $promiseAdapter = new SyncPromiseAdapter();
 
@@ -99,7 +104,8 @@ class GraphQL
             $variableValues,
             $operationName,
             $fieldResolver,
-            $validationRules
+            $validationRules,
+            $executionOptions
         );
 
         return $promiseAdapter->wait($promise);
@@ -114,6 +120,7 @@ class GraphQL
      * @param mixed                 $context
      * @param mixed[]|null          $variableValues
      * @param ValidationRule[]|null $validationRules
+     * @param array<string, mixed>  $executionOptions
      *
      * @api
      */
@@ -126,7 +133,8 @@ class GraphQL
         $variableValues = null,
         ?string $operationName = null,
         ?callable $fieldResolver = null,
-        ?array $validationRules = null
+        ?array $validationRules = null,
+        array $executionOptions = []
     ) : Promise {
         try {
             if ($source instanceof DocumentNode) {
@@ -135,11 +143,14 @@ class GraphQL
                 $documentNode = Parser::parse(new Source($source ?? '', 'GraphQL'));
             }
 
+            $maxCoercionErrors = (int) ($executionOptions['maxCoercionErrors'] ?? Values::DEFAULT_MAX_ERRORS);
+
             // FIXME
             if (count($validationRules ?? []) === 0) {
                 /** @var QueryComplexity $queryComplexity */
                 $queryComplexity = DocumentValidator::getRule(QueryComplexity::class);
                 $queryComplexity->setRawVariableValues($variableValues);
+                $queryComplexity->setMaxCoercionErrors($maxCoercionErrors);
             } else {
                 foreach ($validationRules as $rule) {
                     if (! ($rule instanceof QueryComplexity)) {
@@ -147,6 +158,7 @@ class GraphQL
                     }
 
                     $rule->setRawVariableValues($variableValues);
+                    $rule->setMaxCoercionErrors($maxCoercionErrors);
                 }
             }
 
@@ -166,7 +178,8 @@ class GraphQL
                 $context,
                 $variableValues,
                 $operationName,
-                $fieldResolver
+                $fieldResolver,
+                $executionOptions
             );
         } catch (Error $e) {
             return $promiseAdapter->createFulfilled(

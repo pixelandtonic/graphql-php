@@ -20,10 +20,12 @@ use function array_key_exists;
 use function array_keys;
 use function array_map;
 use function array_merge;
+use function count;
 use function is_array;
 use function is_object;
 use function is_string;
 use function sprintf;
+use const PHP_INT_MAX;
 
 /**
  * Coerces a PHP value given a GraphQL Type.
@@ -35,11 +37,12 @@ class Value
 {
     /**
      * Given a type and any value, return a runtime value coerced to match the type.
+     * Coercion stops once it has encountered $maxErrors errors. $maxErrors must be positive.
      *
      * @param ScalarType|EnumType|InputObjectType|ListOfType|NonNull $type
      * @param mixed[]                                                $path
      */
-    public static function coerceValue($value, InputType $type, $blameNode = null, ?array $path = null)
+    public static function coerceValue($value, InputType $type, $blameNode = null, ?array $path = null, int $maxErrors = PHP_INT_MAX)
     {
         if ($type instanceof NonNull) {
             if ($value === null) {
@@ -52,7 +55,7 @@ class Value
                 ]);
             }
 
-            return self::coerceValue($value, $type->getWrappedType(), $blameNode, $path);
+            return self::coerceValue($value, $type->getWrappedType(), $blameNode, $path, $maxErrors);
         }
 
         if ($value === null) {
@@ -121,10 +124,14 @@ class Value
                         $itemValue,
                         $itemType,
                         $blameNode,
-                        self::atPath($path, $index)
+                        self::atPath($path, $index),
+                        $maxErrors - count($errors)
                     );
                     if ($coercedItem['errors']) {
                         $errors = self::add($errors, $coercedItem['errors']);
+                        if (count($errors) >= $maxErrors) {
+                            break;
+                        }
                     } else {
                         $coercedValue[] = $coercedItem['value'];
                     }
@@ -133,7 +140,7 @@ class Value
                 return $errors ? self::ofErrors($errors) : self::ofValue($coercedValue);
             }
             // Lists accept a non-list value as a list of one.
-            $coercedItem = self::coerceValue($value, $itemType, $blameNode);
+            $coercedItem = self::coerceValue($value, $itemType, $blameNode, null, $maxErrors);
 
             return $coercedItem['errors'] ? $coercedItem : self::ofValue([$coercedItem['value']]);
         }
@@ -158,13 +165,18 @@ class Value
             $coercedValue = [];
             $fields       = $type->getFields();
             foreach ($fields as $fieldName => $field) {
+                if (count($errors) >= $maxErrors) {
+                    return self::ofErrors($errors);
+                }
+
                 if (array_key_exists($fieldName, $value)) {
                     $fieldValue   = $value[$fieldName];
                     $coercedField = self::coerceValue(
                         $fieldValue,
                         $field->getType(),
                         $blameNode,
-                        self::atPath($path, $fieldName)
+                        self::atPath($path, $fieldName),
+                        $maxErrors - count($errors)
                     );
                     if ($coercedField['errors']) {
                         $errors = self::add($errors, $coercedField['errors']);
@@ -191,6 +203,10 @@ class Value
 
             // Ensure every provided field is defined.
             foreach ($value as $fieldName => $field) {
+                if (count($errors) >= $maxErrors) {
+                    return self::ofErrors($errors);
+                }
+
                 if (array_key_exists($fieldName, $fields)) {
                     continue;
                 }

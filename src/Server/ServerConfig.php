@@ -88,6 +88,9 @@ class ServerConfig
     /** @var callable|null */
     private $persistentQueryLoader;
 
+    /** @var array<string, mixed> */
+    private $executionOptions = [];
+
     /**
      * @return self
      *
@@ -326,5 +329,29 @@ class ServerConfig
     public function getQueryBatching()
     {
         return $this->queryBatching;
+    }
+
+    /**
+     * Options for the execution step, see Executor::execute().
+     *
+     * @param array<string, mixed> $executionOptions
+     *
+     * @return self
+     *
+     * @api
+     */
+    public function setExecutionOptions(array $executionOptions)
+    {
+        $this->executionOptions = $executionOptions;
+
+        return $this;
+    }
+
+    /**
+     * @return array<string, mixed>
+     */
+    public function getExecutionOptions() : array
+    {
+        return $this->executionOptions;
     }
 }

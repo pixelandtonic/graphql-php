@@ -5,16 +5,28 @@ declare(strict_types=1);
 namespace GraphQL\Tests\Executor;
 
 use GraphQL\Executor\Values;
+use GraphQL\Language\AST\DocumentNode;
 use GraphQL\Language\AST\NamedTypeNode;
 use GraphQL\Language\AST\NameNode;
+use GraphQL\Language\AST\NodeList;
+use GraphQL\Language\AST\OperationDefinitionNode;
 use GraphQL\Language\AST\VariableDefinitionNode;
 use GraphQL\Language\AST\VariableNode;
+use GraphQL\Language\Parser;
+use GraphQL\Type\Definition\InputObjectType;
 use GraphQL\Type\Definition\ObjectType;
 use GraphQL\Type\Definition\Type;
 use GraphQL\Type\Schema;
 use PHPUnit\Framework\TestCase;
+use function array_fill;
+use function array_map;
 use function count;
+use function implode;
+use function range;
+use function sprintf;
+use function str_repeat;
 use function var_export;
+use const PHP_INT_MAX;
 
 class ValuesTest extends TestCase
 {
@@ -188,5 +200,117 @@ class ValuesTest extends TestCase
     public function testNegativeBigIntForIntVariableThrowsError() : void
     {
         $this->expectGraphQLError(['intInput' => -2147483649]);
+    }
+
+    /**
+     * @see https://github.com/webonyx/graphql-php/security/advisories/GHSA-xm5x-qq66-pr94
+     */
+    public function testAbortsCoercionAfterTooManyErrors() : void
+    {
+        [$errors] = self::coerceIntListVariables(['first' => array_fill(0, 30, 'x'), 'second' => array_fill(0, 30, 'x')]);
+
+        self::assertCount(51, $errors);
+        self::assertStringEndsWith('; Expected type Int at value[19]; Int cannot represent non-integer value: x', $errors[49]->getMessage());
+        self::assertStringStartsWith('Variable "$second" got invalid value ', $errors[49]->getMessage());
+        self::assertSame('Too many errors processing variables, error limit reached. Execution aborted.', $errors[50]->getMessage());
+    }
+
+    public function testAbortsAfterTooManyMissingVariables() : void
+    {
+        $variableDefinitions = implode(' ', array_map(static function (int $number) : string {
+            return sprintf('$v%d: Int!', $number);
+        }, range(1, 60)));
+        $document            = Parser::parse(sprintf('query(%s) { idInput }', $variableDefinitions));
+
+        [$errors] = Values::getVariableValues(self::getSchema(), self::variableDefinitions($document), []);
+
+        self::assertCount(51, $errors);
+        self::assertSame('Variable "$v50" of required type "Int!" was not provided.', $errors[49]->getMessage());
+        self::assertSame('Too many errors processing variables, error limit reached. Execution aborted.', $errors[50]->getMessage());
+    }
+
+    public function testTruncatesLargeInvalidValuesInErrorMessages() : void
+    {
+        $schema   = new Schema([
+            'query' => new ObjectType([
+                'name'   => 'Query',
+                'fields' => [
+                    'test' => [
+                        'type' => Type::boolean(),
+                        'args' => ['input' => new InputObjectType(['name' => 'TestInput', 'fields' => ['a' => Type::int()]])],
+                    ],
+                ],
+            ]),
+        ]);
+        $document = Parser::parse('query($input: TestInput) { test(input: $input) }');
+
+        [$errors] = Values::getVariableValues($schema, self::variableDefinitions($document), ['input' => ['unknown' => str_repeat('x', 2000)]]);
+
+        self::assertSame(
+            'Variable "$input" got invalid value {"unknown":"' . str_repeat('x', 985) . '...; Field "unknown" is not defined by type TestInput.',
+            $errors[0]->getMessage()
+        );
+    }
+
+    public function testAbortsAfterTheGivenMaxErrors() : void
+    {
+        [$errors] = self::coerceIntListVariables(['first' => ['x', 'x']], 1);
+
+        self::assertCount(2, $errors);
+        self::assertSame('Too many errors processing variables, error limit reached. Execution aborted.', $errors[1]->getMessage());
+    }
+
+    public function testAcceptsTheLargestMaxErrors() : void
+    {
+        [$errors] = self::coerceIntListVariables(['first' => ['x']], PHP_INT_MAX);
+
+        self::assertCount(1, $errors);
+    }
+
+    public function testCoercesValidVariablesWithANegativeMaxErrors() : void
+    {
+        self::assertSame([null, ['first' => [1]]], self::coerceIntListVariables(['first' => [1]], -1));
+    }
+
+    public function testReportsErrorsUpToTheLimitWithoutAborting() : void
+    {
+        [$errors] = self::coerceIntListVariables(['first' => array_fill(0, 50, 'x')]);
+
+        self::assertCount(50, $errors);
+        self::assertStringEndsWith('; Expected type Int at value[49]; Int cannot represent non-integer value: x', $errors[49]->getMessage());
+    }
+
+    /**
+     * @param array<string, mixed> $variables
+     *
+     * @return mixed[]
+     */
+    private static function coerceIntListVariables(array $variables, int $maxErrors = Values::DEFAULT_MAX_ERRORS) : array
+    {
+        $schema   = new Schema([
+            'query' => new ObjectType([
+                'name'   => 'Query',
+                'fields' => [
+                    'test' => [
+                        'type' => Type::boolean(),
+                        'args' => ['list' => Type::listOf(Type::int())],
+                    ],
+                ],
+            ]),
+        ]);
+        $document = Parser::parse('query($first: [Int], $second: [Int]) { a: test(list: $first) b: test(list: $second) }');
+
+        return Values::getVariableValues($schema, self::variableDefinitions($document), $variables, $maxErrors);
+    }
+
+    /**
+     * @return NodeList<VariableDefinitionNode>
+     */
+    private static function variableDefinitions(DocumentNode $document) : NodeList
+    {
+        $operation = $document->definitions[0];
+        self::assertInstanceOf(OperationDefinitionNode::class, $operation);
+
+        return $operation->variableDefinitions;
     }
 }
