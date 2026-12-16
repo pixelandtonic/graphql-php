@@ -11,6 +11,7 @@ use function implode;
 use function mb_strlen;
 use function mb_substr;
 use function preg_split;
+use function strspn;
 use function trim;
 
 class BlockString
@@ -46,7 +47,7 @@ class BlockString
             }
         }
 
-        if ($commonIndent) {
+        if ($commonIndent !== null && $commonIndent > 0) {
             for ($i = 1; $i < $linesLength; $i++) {
                 $line      = $lines[$i];
                 $lines[$i] = mb_substr($line, $commonIndent);
@@ -65,13 +66,11 @@ class BlockString
         return implode("\n", $lines);
     }
 
-    private static function leadingWhitespace($str)
+    /**
+     * Counts the leading spaces of a line. Spaces are ASCII, so counting bytes equals counting characters.
+     */
+    private static function leadingWhitespace(string $str) : int
     {
-        $i = 0;
-        while ($i < mb_strlen($str) && ($str[$i] === ' ' || $str[$i] === '\t')) {
-            $i++;
-        }
-
-        return $i;
+        return strspn($str, ' ');
     }
 }

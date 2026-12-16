@@ -58,7 +58,10 @@ use GraphQL\Language\AST\UnionTypeExtensionNode;
 use GraphQL\Language\AST\ValueNode;
 use GraphQL\Language\AST\VariableDefinitionNode;
 use GraphQL\Language\AST\VariableNode;
+use function array_keys;
+use function array_pop;
 use function count;
+use function max;
 use function sprintf;
 
 /**
@@ -135,6 +138,9 @@ use function sprintf;
  */
 class Parser
 {
+    /** @api */
+    public const DEFAULT_RECURSION_LIMIT = 256;
+
     /**
      * Given a GraphQL source, parses it into a `GraphQL\Language\AST\DocumentNode`.
      * Throws `GraphQL\Error\SyntaxError` if a syntax error is encountered.
@@ -176,8 +182,16 @@ class Parser
      *   Note: this feature is experimental and may change or be removed in the
      *   future.)
      *
-     * @param Source|string $source
-     * @param bool[]        $options
+     * recursionLimit: int
+     *   Limits the depth of recursion during parsing to prevent stack overflows
+     *   from deeply nested documents. The counter is shared across selection sets,
+     *   value literals and type references. A fragment spread counts like a field
+     *   whose selection set is the selection set of the fragment, which also
+     *   protects validation and execution, since they recurse once per fragment spread.
+     *   Defaults to 256 (Parser::DEFAULT_RECURSION_LIMIT). Set to 0 to disable the limit.
+     *
+     * @param Source|string           $source
+     * @param array<string, bool|int> $options
      *
      * @return DocumentNode
      *
@@ -301,14 +315,78 @@ class Parser
     /** @var Lexer */
     private $lexer;
 
+    /** @var int */
+    private $recursionDepth = 0;
+
+    /** @var int */
+    private $recursionLimit;
+
     /**
-     * @param Source|string $source
-     * @param bool[]        $options
+     * Fragment name of the definition being parsed, empty for operations.
+     *
+     * @var string
+     */
+    private $definitionName = '';
+
+    /**
+     * Deepest recursion depth reached within the selection set of the fragment definition being parsed.
+     *
+     * @var int
+     */
+    private $deepestRecursionDepth = 0;
+
+    /**
+     * Deepest recursion depth within each fragment definition by fragment name.
+     *
+     * @var array<string, int>
+     */
+    private $fragmentDepths = [];
+
+    /**
+     * Deepest recursion depth of a spread, keyed by definition name, then by spread fragment name.
+     *
+     * @var array<string, array<string, int>>
+     */
+    private $spreadDepths = [];
+
+    /**
+     * Position of the first fragment spread by definition name.
+     *
+     * @var array<string, int>
+     */
+    private $firstSpreadPositions = [];
+
+    /**
+     * @param Source|string           $source
+     * @param array<string, bool|int> $options
      */
     public function __construct($source, array $options = [])
     {
-        $sourceObj   = $source instanceof Source ? $source : new Source($source);
-        $this->lexer = new Lexer($sourceObj, $options);
+        $sourceObj            = $source instanceof Source ? $source : new Source($source);
+        $this->lexer          = new Lexer($sourceObj, $options);
+        $this->recursionLimit = (int) ($options['recursionLimit'] ?? self::DEFAULT_RECURSION_LIMIT);
+    }
+
+    /**
+     * @throws SyntaxError
+     */
+    private function increaseRecursionDepth() : void
+    {
+        if ($this->recursionLimit > 0 && $this->recursionDepth >= $this->recursionLimit) {
+            throw $this->recursionLimitExceeded($this->lexer->token->start);
+        }
+
+        ++$this->recursionDepth;
+        if ($this->recursionDepth <= $this->deepestRecursionDepth) {
+            return;
+        }
+
+        $this->deepestRecursionDepth = $this->recursionDepth;
+    }
+
+    private function recursionLimitExceeded(int $position) : SyntaxError
+    {
+        return new SyntaxError($this->lexer->source, $position, sprintf('Recursion depth limit of %d exceeded', $this->recursionLimit));
     }
 
     /**
@@ -477,7 +555,7 @@ class Parser
     {
         $start = $this->lexer->token;
 
-        return new DocumentNode([
+        $document = new DocumentNode([
             'definitions' => $this->many(
                 Token::SOF,
                 function () {
@@ -487,6 +565,88 @@ class Parser
             ),
             'loc'         => $this->loc($start),
         ]);
+
+        if ($this->recursionLimit > 0) {
+            $this->enforceRecursionLimitThroughFragmentSpreads();
+        }
+
+        return $document;
+    }
+
+    /**
+     * Enforces the recursion limit through fragment spreads,
+     * counting each like a field whose selection set is the selection set of the fragment.
+     *
+     * @throws SyntaxError
+     */
+    private function enforceRecursionLimitThroughFragmentSpreads() : void
+    {
+        /** @var array<string, int> $depthByFragment */
+        $depthByFragment  = [];
+        $onPath           = [];
+        $cyclicDefinition = null;
+        foreach ($this->spreadDepths as $root => $rootSpreadDepths) {
+            if (isset($depthByFragment[$root])) {
+                continue;
+            }
+
+            $frames        = [[$root, array_keys($rootSpreadDepths), 0, $this->fragmentDepths[$root] ?? 0]];
+            $onPath[$root] = true;
+            while (count($frames) > 0) {
+                $top                                       = count($frames) - 1;
+                [$name, $spreadNames, $spreadIndex, $depth] = $frames[$top];
+
+                $spreadName = $spreadNames[$spreadIndex] ?? null;
+                if ($spreadName === null) {
+                    array_pop($frames);
+                    unset($onPath[$name]);
+                    $depthByFragment[$name] = $depth;
+                    continue;
+                }
+
+                $spreadFragmentDepth = $depthByFragment[$spreadName] ?? null;
+                if ($spreadFragmentDepth === null
+                    && isset($this->spreadDepths[$spreadName])
+                    && ! isset($onPath[$spreadName])
+                ) {
+                    $onPath[$spreadName] = true;
+                    $frames[]            = [$spreadName, array_keys($this->spreadDepths[$spreadName]), 0, $this->fragmentDepths[$spreadName] ?? 0];
+                    continue;
+                }
+
+                if (isset($onPath[$spreadName]) && $cyclicDefinition === null) {
+                    $cyclicDefinition = $name;
+                }
+
+                if ($spreadFragmentDepth === null) {
+                    $spreadFragmentDepth = $this->fragmentDepths[$spreadName] ?? 0;
+                }
+
+                $depthThroughSpread = $this->spreadDepths[$name][$spreadName] + $spreadFragmentDepth;
+                if ($depthThroughSpread > $this->recursionLimit) {
+                    throw $this->recursionLimitExceeded($this->firstSpreadPositions[$name]);
+                }
+
+                $frames[$top] = [$name, $spreadNames, $spreadIndex + 1, max($depth, $depthThroughSpread)];
+            }
+        }
+
+        if ($cyclicDefinition === null) {
+            return;
+        }
+
+        // Validation rejects fragment cycles, but rules that run before it must not overflow the stack either.
+        // Bound every path that does not repeat a fragment.
+        $depthOfAnyPathWithoutRepeatedFragment = count($this->fragmentDepths) === 0
+            ? 0
+            : max($this->fragmentDepths);
+        foreach ($this->spreadDepths as $spreadDepths) {
+            $depthOfAnyPathWithoutRepeatedFragment += max($spreadDepths);
+        }
+
+        if ($depthOfAnyPathWithoutRepeatedFragment > $this->recursionLimit) {
+            throw $this->recursionLimitExceeded($this->firstSpreadPositions[$cyclicDefinition]);
+        }
     }
 
     /**
@@ -555,7 +715,8 @@ class Parser
      */
     private function parseOperationDefinition() : OperationDefinitionNode
     {
-        $start = $this->lexer->token;
+        $start                = $this->lexer->token;
+        $this->definitionName = '';
         if ($this->peek(Token::BRACE_L)) {
             return new OperationDefinitionNode([
                 'operation'           => 'query',
@@ -653,20 +814,26 @@ class Parser
 
     private function parseSelectionSet() : SelectionSetNode
     {
-        $start = $this->lexer->token;
+        $this->increaseRecursionDepth();
 
-        return new SelectionSetNode(
-            [
-                'selections' => $this->many(
-                    Token::BRACE_L,
-                    function () : SelectionNode {
-                        return $this->parseSelection();
-                    },
-                    Token::BRACE_R
-                ),
-                'loc'        => $this->loc($start),
-            ]
-        );
+        try {
+            $start = $this->lexer->token;
+
+            return new SelectionSetNode(
+                [
+                    'selections' => $this->many(
+                        Token::BRACE_L,
+                        function () : SelectionNode {
+                            return $this->parseSelection();
+                        },
+                        Token::BRACE_R
+                    ),
+                    'loc'        => $this->loc($start),
+                ]
+            );
+        } finally {
+            --$this->recursionDepth;
+        }
     }
 
     /**
@@ -776,8 +943,19 @@ class Parser
 
         $hasTypeCondition = $this->expectOptionalKeyword('on');
         if (! $hasTypeCondition && $this->peek(Token::NAME)) {
+            $name = $this->parseFragmentName();
+            if ($this->recursionLimit > 0) {
+                if (! isset($this->firstSpreadPositions[$this->definitionName])) {
+                    $this->firstSpreadPositions[$this->definitionName] = $start->start;
+                }
+
+                if (($this->spreadDepths[$this->definitionName][$name->value] ?? 0) < $this->recursionDepth) {
+                    $this->spreadDepths[$this->definitionName][$name->value] = $this->recursionDepth;
+                }
+            }
+
             return new FragmentSpreadNode([
-                'name'       => $this->parseFragmentName(),
+                'name'       => $name,
                 'directives' => $this->parseDirectives(false),
                 'loc'        => $this->loc($start),
             ]);
@@ -799,7 +977,8 @@ class Parser
         $start = $this->lexer->token;
         $this->expectKeyword('fragment');
 
-        $name = $this->parseFragmentName();
+        $name                 = $this->parseFragmentName();
+        $this->definitionName = $name->value;
 
         // Experimental support for defining variables within fragments changes
         // the grammar of FragmentDefinition:
@@ -810,15 +989,22 @@ class Parser
         }
         $this->expectKeyword('on');
         $typeCondition = $this->parseNamedType();
+        $directives    = $this->parseDirectives(false);
 
-        return new FragmentDefinitionNode([
+        $this->deepestRecursionDepth = 0;
+        $fragment                    = new FragmentDefinitionNode([
             'name'                => $name,
             'variableDefinitions' => $variableDefinitions,
             'typeCondition'       => $typeCondition,
-            'directives'          => $this->parseDirectives(false),
+            'directives'          => $directives,
             'selectionSet'        => $this->parseSelectionSet(),
             'loc'                 => $this->loc($start),
         ]);
+        if ($this->recursionLimit > 0) {
+            $this->fragmentDepths[$name->value] = $this->deepestRecursionDepth;
+        }
+
+        return $fragment;
     }
 
     /**
@@ -859,62 +1045,68 @@ class Parser
      */
     private function parseValueLiteral(bool $isConst) : ValueNode
     {
-        $token = $this->lexer->token;
-        switch ($token->kind) {
-            case Token::BRACKET_L:
-                return $this->parseArray($isConst);
-            case Token::BRACE_L:
-                return $this->parseObject($isConst);
-            case Token::INT:
-                $this->lexer->advance();
+        $this->increaseRecursionDepth();
 
-                return new IntValueNode([
-                    'value' => $token->value,
-                    'loc'   => $this->loc($token),
-                ]);
-            case Token::FLOAT:
-                $this->lexer->advance();
-
-                return new FloatValueNode([
-                    'value' => $token->value,
-                    'loc'   => $this->loc($token),
-                ]);
-            case Token::STRING:
-            case Token::BLOCK_STRING:
-                return $this->parseStringLiteral();
-            case Token::NAME:
-                if ($token->value === 'true' || $token->value === 'false') {
+        try {
+            $token = $this->lexer->token;
+            switch ($token->kind) {
+                case Token::BRACKET_L:
+                    return $this->parseArray($isConst);
+                case Token::BRACE_L:
+                    return $this->parseObject($isConst);
+                case Token::INT:
                     $this->lexer->advance();
 
-                    return new BooleanValueNode([
-                        'value' => $token->value === 'true',
-                        'loc'   => $this->loc($token),
-                    ]);
-                }
-
-                if ($token->value === 'null') {
-                    $this->lexer->advance();
-
-                    return new NullValueNode([
-                        'loc' => $this->loc($token),
-                    ]);
-                } else {
-                    $this->lexer->advance();
-
-                    return new EnumValueNode([
+                    return new IntValueNode([
                         'value' => $token->value,
                         'loc'   => $this->loc($token),
                     ]);
-                }
-                break;
+                case Token::FLOAT:
+                    $this->lexer->advance();
 
-            case Token::DOLLAR:
-                if (! $isConst) {
-                    return $this->parseVariable();
-                }
-                break;
+                    return new FloatValueNode([
+                        'value' => $token->value,
+                        'loc'   => $this->loc($token),
+                    ]);
+                case Token::STRING:
+                case Token::BLOCK_STRING:
+                    return $this->parseStringLiteral();
+                case Token::NAME:
+                    if ($token->value === 'true' || $token->value === 'false') {
+                        $this->lexer->advance();
+
+                        return new BooleanValueNode([
+                            'value' => $token->value === 'true',
+                            'loc'   => $this->loc($token),
+                        ]);
+                    }
+
+                    if ($token->value === 'null') {
+                        $this->lexer->advance();
+
+                        return new NullValueNode([
+                            'loc' => $this->loc($token),
+                        ]);
+                    } else {
+                        $this->lexer->advance();
+
+                        return new EnumValueNode([
+                            'value' => $token->value,
+                            'loc'   => $this->loc($token),
+                        ]);
+                    }
+                    break;
+
+                case Token::DOLLAR:
+                    if (! $isConst) {
+                        return $this->parseVariable();
+                    }
+                    break;
+            }
+            throw $this->unexpected();
+        } finally {
+            --$this->recursionDepth;
         }
-        throw $this->unexpected();
     }
 
     private function parseStringLiteral() : StringValueNode
@@ -1036,26 +1228,32 @@ class Parser
      */
     private function parseTypeReference() : TypeNode
     {
-        $start = $this->lexer->token;
+        $this->increaseRecursionDepth();
 
-        if ($this->skip(Token::BRACKET_L)) {
-            $type = $this->parseTypeReference();
-            $this->expect(Token::BRACKET_R);
-            $type = new ListTypeNode([
-                'type' => $type,
-                'loc'  => $this->loc($start),
-            ]);
-        } else {
-            $type = $this->parseNamedType();
-        }
-        if ($this->skip(Token::BANG)) {
-            return new NonNullTypeNode([
-                'type' => $type,
-                'loc'  => $this->loc($start),
-            ]);
-        }
+        try {
+            $start = $this->lexer->token;
 
-        return $type;
+            if ($this->skip(Token::BRACKET_L)) {
+                $type = $this->parseTypeReference();
+                $this->expect(Token::BRACKET_R);
+                $type = new ListTypeNode([
+                    'type' => $type,
+                    'loc'  => $this->loc($start),
+                ]);
+            } else {
+                $type = $this->parseNamedType();
+            }
+            if ($this->skip(Token::BANG)) {
+                return new NonNullTypeNode([
+                    'type' => $type,
+                    'loc'  => $this->loc($start),
+                ]);
+            }
+
+            return $type;
+        } finally {
+            --$this->recursionDepth;
+        }
     }
 
     private function parseNamedType() : NamedTypeNode

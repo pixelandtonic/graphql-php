@@ -69,6 +69,28 @@ GraphQL::executeQuery(/*...*/);
 
 This will set the rule globally. Alternatively, you can provide validation rules [per execution](executing-queries.md#custom-validation-rules).
 
+# Parser recursion limit
+
+The parser uses recursive descent for selection sets, list and object values, and list types.
+A deeply nested document can overflow the PHP stack, which crashes the process instead of throwing an error.
+
+The parser rejects documents nested deeper than **256** levels with a `GraphQL\Error\SyntaxError`.
+A fragment spread counts like a field whose selection set is the selection set of the fragment, so a chain of fragments spreading each other counts toward the same limit.
+Validation and execution recurse once per fragment spread, so the limit protects them too.
+
+Set the `recursionLimit` parser option to change the limit, or to `0` to disable it:
+
+```php
+<?php
+use GraphQL\GraphQL;
+use GraphQL\Language\Parser;
+
+$document = Parser::parse($query, ['recursionLimit' => 128]);
+GraphQL::executeQuery($schema, $document);
+```
+
+`GraphQL::executeQuery()` and `StandardServer` parse string queries with the default limit.
+
 # Disabling Introspection
 [Introspection](http://graphql.org/learn/introspection/) is a mechanism for fetching schema structure.
 It is used by tools like GraphiQL for auto-completion, query validation, etc.

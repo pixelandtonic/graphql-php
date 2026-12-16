@@ -32,6 +32,9 @@ use function count;
 use function implode;
 use function is_array;
 use function sprintf;
+use function spl_object_hash;
+use function spl_object_id;
+use const PHP_VERSION_ID;
 
 class OverlappingFieldsCanBeMerged extends ValidationRule
 {
@@ -336,11 +339,11 @@ class OverlappingFieldsCanBeMerged extends ValidationRule
     }
 
     /**
-     * @phpstan-param array<int, FieldInfo> $fields
+     * @param mixed[][] $fields
      *
      * @throws \JsonException
      *
-     * @phpstan-return array<int, FieldInfo>
+     * @return mixed[][]
      */
     protected function deduplicateFields(array $fields): array
     {
@@ -358,7 +361,21 @@ class OverlappingFieldsCanBeMerged extends ValidationRule
     }
 
     /**
-     * @phpstan-param FieldInfo $field
+     * spl_object_id() needs PHP 7.2, and PHP 8.6 deprecates spl_object_hash().
+     *
+     * @param object $object
+     *
+     * @return int|string
+     */
+    private static function objectKey($object)
+    {
+        return PHP_VERSION_ID >= 70200
+            ? spl_object_id($object)
+            : spl_object_hash($object);
+    }
+
+    /**
+     * @param mixed[] $field
      *
      * @throws \JsonException
      */
@@ -367,11 +384,11 @@ class OverlappingFieldsCanBeMerged extends ValidationRule
         [$parentType, $ast] = $field;
 
         $parentTypeId = $parentType !== null
-            ? spl_object_id($parentType)
+            ? self::objectKey($parentType)
             : '';
         $name = $ast->name->value;
         $selectionSetId = $ast->selectionSet !== null
-            ? spl_object_id($ast->selectionSet)
+            ? self::objectKey($ast->selectionSet)
             : '';
 
         $fingerprint = "{$parentTypeId}:{$name}:{$selectionSetId}";
