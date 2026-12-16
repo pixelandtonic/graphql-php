@@ -4,10 +4,11 @@ declare(strict_types=1);
 
 namespace GraphQL\Validator\Rules;
 
-use ArrayObject;
 use GraphQL\Error\Error;
 use GraphQL\Executor\Values;
+use GraphQL\Language\AST\DocumentNode;
 use GraphQL\Language\AST\FieldNode;
+use GraphQL\Language\AST\FragmentDefinitionNode;
 use GraphQL\Language\AST\FragmentSpreadNode;
 use GraphQL\Language\AST\InlineFragmentNode;
 use GraphQL\Language\AST\Node;
@@ -15,16 +16,22 @@ use GraphQL\Language\AST\NodeKind;
 use GraphQL\Language\AST\OperationDefinitionNode;
 use GraphQL\Language\AST\SelectionSetNode;
 use GraphQL\Language\Visitor;
-use GraphQL\Language\VisitorOperation;
 use GraphQL\Type\Definition\Directive;
 use GraphQL\Type\Definition\FieldDefinition;
+use GraphQL\Validator\ValidationAborted;
 use GraphQL\Validator\ValidationContext;
-use function array_map;
+use SplObjectStorage;
 use function count;
-use function implode;
-use function method_exists;
+use function max;
 use function sprintf;
+use const PHP_INT_MAX;
 
+/**
+ * Rejects documents with an operation whose complexity exceeds the maximum.
+ *
+ * GraphQL::executeQuery(), GraphQL::promiseToExecute() and StandardServer take an enabled QueryComplexity rule
+ * out of validation and enforce its limit for the operation to execute only, see Complexity::calculate().
+ */
 class QueryComplexity extends QuerySecurityRule
 {
     /** @var int */
@@ -36,17 +43,34 @@ class QueryComplexity extends QuerySecurityRule
     /** @var int */
     private $maxCoercionErrors = Values::DEFAULT_MAX_ERRORS;
 
-    /** @var ArrayObject */
-    private $variableDefs;
-
-    /** @var ArrayObject */
-    private $fieldNodeAndDefs;
+    /** @var iterable<Node> Variable definitions of the operation being analyzed */
+    private $variableDefs = [];
 
     /** @var ValidationContext */
     private $context;
 
     /** @var int */
-    private $complexity;
+    private $complexity = 0;
+
+    /** @var SplObjectStorage Field definitions of field nodes, recorded while visiting them */
+    private $fieldDefinitions;
+
+    /** @var mixed[]|null Variable values of the operation being analyzed, coerced once on first use */
+    private $coercedVariableValues;
+
+    /**
+     * Did variable coercion fail for this document?
+     * The coercion errors have been reported, so complexity analysis is abandoned.
+     *
+     * @var bool
+     */
+    private $variableCoercionFailed = false;
+
+    /** @var array<string, int> Complexity of fragments within the operation being analyzed */
+    private $fragmentComplexities = [];
+
+    /** @var int */
+    private $fragmentDepth = 0;
 
     public function __construct($maxQueryComplexity)
     {
@@ -55,175 +79,247 @@ class QueryComplexity extends QuerySecurityRule
 
     public function getVisitor(ValidationContext $context)
     {
-        $this->context = $context;
-
-        $this->variableDefs     = new ArrayObject();
-        $this->fieldNodeAndDefs = new ArrayObject();
-        $this->complexity       = 0;
+        $this->context                = $context;
+        $this->complexity             = 0;
+        $this->fieldDefinitions       = new SplObjectStorage();
+        $this->coercedVariableValues  = null;
+        $this->variableCoercionFailed = false;
+        $this->fragmentComplexities   = [];
 
         return $this->invokeIfNeeded(
             $context,
             [
-                NodeKind::SELECTION_SET        => function (SelectionSetNode $selectionSet) use ($context) : void {
-                    $this->fieldNodeAndDefs = $this->collectFieldASTsAndDefs(
-                        $context,
-                        $context->getParentType(),
-                        $selectionSet,
-                        null,
-                        $this->fieldNodeAndDefs
-                    );
+                NodeKind::FIELD    => function (FieldNode $field) use ($context) : void {
+                    $this->fieldDefinitions[$field] = $context->getFieldDef();
                 },
-                NodeKind::VARIABLE_DEFINITION  => function ($def) : VisitorOperation {
-                    $this->variableDefs[] = $def;
-
-                    return Visitor::skipNode();
-                },
-                NodeKind::OPERATION_DEFINITION => [
-                    'leave' => function (OperationDefinitionNode $operationDefinition) use ($context, &$complexity) : void {
-                        $errors = $context->getErrors();
-
-                        if (count($errors) > 0) {
+                NodeKind::DOCUMENT => [
+                    'leave' => function (DocumentNode $document) use ($context) : void {
+                        if (count($context->getErrors()) > 0) {
                             return;
                         }
 
-                        $this->complexity = $this->fieldComplexity($operationDefinition, $complexity);
+                        foreach ($document->definitions as $operation) {
+                            if (! ($operation instanceof OperationDefinitionNode)) {
+                                continue;
+                            }
 
-                        if ($this->getQueryComplexity() <= $this->getMaxQueryComplexity()) {
-                            return;
+                            $this->variableDefs          = $operation->variableDefinitions ?? [];
+                            $this->coercedVariableValues = null;
+                            $this->fragmentComplexities  = [];
+                            $this->complexity            = $this->fieldComplexity($operation->selectionSet);
+
+                            // Without usable variable values the complexity is a meaningless partial sum, and the coercion errors were reported.
+                            if ($this->variableCoercionFailed) {
+                                $this->complexity = 0;
+
+                                return;
+                            }
+
+                            if ($this->complexity > $this->getMaxQueryComplexity()) {
+                                $context->reportError(
+                                    new Error(static::maxQueryComplexityErrorMessage(
+                                        $this->getMaxQueryComplexity(),
+                                        $this->complexity
+                                    ))
+                                );
+
+                                return;
+                            }
                         }
-
-                        $context->reportError(
-                            new Error(self::maxQueryComplexityErrorMessage(
-                                $this->getMaxQueryComplexity(),
-                                $this->getQueryComplexity()
-                            ))
-                        );
                     },
                 ],
             ]
         );
     }
 
-    private function fieldComplexity($node, $complexity = 0)
+    private function fieldComplexity(SelectionSetNode $selectionSet)
     {
-        if (isset($node->selectionSet) && $node->selectionSet instanceof SelectionSetNode) {
-            foreach ($node->selectionSet->selections as $childNode) {
-                $complexity = $this->nodeComplexity($childNode, $complexity);
+        $this->spendFragmentWorkInsideFragment(count($selectionSet->selections));
+
+        $complexity = 0;
+        foreach ($selectionSet->selections as $selection) {
+            if ($this->variableCoercionFailed) {
+                return 0;
             }
+
+            $complexity = self::saturatingAdd($complexity, $this->nodeComplexity($selection));
         }
 
         return $complexity;
     }
 
-    private function nodeComplexity(Node $node, $complexity = 0)
+    private function nodeComplexity(Node $node)
     {
         switch (true) {
             case $node instanceof FieldNode:
-                // default values
-                $args         = [];
-                $complexityFn = FieldDefinition::DEFAULT_COMPLEXITY_FN;
+                $this->spendFragmentWorkInsideFragment(count($node->directives) + self::argumentValueNodeCount($node));
 
-                // calculate children complexity if needed
-                $childrenComplexity = 0;
-
-                // node has children?
-                if (isset($node->selectionSet)) {
-                    $childrenComplexity = $this->fieldComplexity($node);
+                if ($this->directiveExcludesField($node)) {
+                    return 0;
                 }
 
-                $astFieldInfo = $this->astFieldInfo($node);
-                $fieldDef     = $astFieldInfo[1];
+                $childrenComplexity = $node->selectionSet !== null
+                    ? $this->fieldComplexity($node->selectionSet)
+                    : 0;
 
-                if ($fieldDef instanceof FieldDefinition) {
-                    if ($this->directiveExcludesField($node)) {
-                        break;
+                $fieldDef = $this->fieldDefinitions[$node] ?? null;
+                if ($fieldDef instanceof FieldDefinition && $fieldDef->getComplexityFn() !== FieldDefinition::DEFAULT_COMPLEXITY_FN) {
+                    $args = $this->buildFieldArguments($node, $fieldDef);
+
+                    if ($this->variableCoercionFailed) {
+                        return 0;
                     }
 
-                    $args = $this->buildFieldArguments($node);
-                    //get complexity fn using fieldDef complexity
-                    if (method_exists($fieldDef, 'getComplexityFn')) {
-                        $complexityFn = $fieldDef->getComplexityFn();
+                    // The query is rejected anyway, so skip a complexity function that could overflow or undercount.
+                    if ($childrenComplexity > $this->getMaxQueryComplexity()) {
+                        return $childrenComplexity;
                     }
+
+                    $complexityFn = $fieldDef->getComplexityFn();
+
+                    return max(0, $complexityFn($childrenComplexity, $args));
                 }
 
-                $complexity += $complexityFn($childrenComplexity, $args);
-                break;
+                return self::saturatingAdd($childrenComplexity, 1);
 
             case $node instanceof InlineFragmentNode:
-                // node has children?
-                if (isset($node->selectionSet)) {
-                    $complexity = $this->fieldComplexity($node, $complexity);
-                }
-                break;
+                return $this->fieldComplexity($node->selectionSet);
 
             case $node instanceof FragmentSpreadNode:
                 $fragment = $this->getFragment($node);
-
-                if ($fragment !== null) {
-                    $complexity = $this->fieldComplexity($fragment, $complexity);
+                if ($fragment === null) {
+                    return 0;
                 }
-                break;
+
+                $name = $fragment->name->value;
+                if (! isset($this->fragmentComplexities[$name])) {
+                    $this->fragmentComplexities[$name] = $this->fragmentComplexity($fragment);
+                }
+
+                return $this->fragmentComplexities[$name];
         }
 
-        return $complexity;
+        return 0;
     }
 
-    private function astFieldInfo(FieldNode $field)
+    private function fragmentComplexity(FragmentDefinitionNode $fragment)
     {
-        $fieldName    = $this->getFieldName($field);
-        $astFieldInfo = [null, null];
-        if (isset($this->fieldNodeAndDefs[$fieldName])) {
-            foreach ($this->fieldNodeAndDefs[$fieldName] as $astAndDef) {
-                if ($astAndDef[0] === $field) {
-                    $astFieldInfo = $astAndDef;
-                    break;
-                }
-            }
+        ++$this->fragmentDepth;
+        try {
+            return $this->fieldComplexity($fragment->selectionSet);
+        } finally {
+            --$this->fragmentDepth;
         }
-
-        return $astFieldInfo;
     }
 
-    private function directiveExcludesField(FieldNode $node)
+    /**
+     * Counts every value node, so a list literal costs its length.
+     */
+    private static function argumentValueNodeCount(FieldNode $node) : int
+    {
+        $count = 0;
+        foreach ($node->arguments as $argument) {
+            Visitor::visit($argument->value, [
+                'enter' => static function () use (&$count) : void {
+                    ++$count;
+                },
+            ]);
+        }
+
+        return $count;
+    }
+
+    /**
+     * Fragments are analyzed again for every operation, so their work counts toward the maxFragmentWork validation option.
+     *
+     * @throws ValidationAborted
+     */
+    private function spendFragmentWorkInsideFragment(int $cost) : void
+    {
+        if ($this->fragmentDepth <= 0) {
+            return;
+        }
+
+        $this->context->spendFragmentWork($cost);
+    }
+
+    private static function saturatingAdd($augend, $addend)
+    {
+        return $augend > PHP_INT_MAX - $addend
+            ? PHP_INT_MAX
+            : $augend + $addend;
+    }
+
+    /**
+     * Will the given field be executed at all, given the directives placed upon it?
+     */
+    private function directiveExcludesField(FieldNode $node) : bool
     {
         foreach ($node->directives as $directiveNode) {
-            if ($directiveNode->name->value === 'deprecated') {
+            if ($directiveNode->name->value === Directive::INCLUDE_NAME) {
+                $variableValues = $this->getCoercedVariableValues();
+                if ($variableValues === null) {
+                    return false;
+                }
+
+                $args = Values::getArgumentValues(Directive::includeDirective(), $directiveNode, $variableValues);
+                if ($args['if'] === false) {
+                    return true;
+                }
+            }
+
+            if ($directiveNode->name->value !== Directive::SKIP_NAME) {
+                continue;
+            }
+
+            $variableValues = $this->getCoercedVariableValues();
+            if ($variableValues === null) {
                 return false;
             }
-            [$errors, $variableValues] = Values::getVariableValues(
-                $this->context->getSchema(),
-                $this->variableDefs,
-                $this->getRawVariableValues(),
-                $this->maxCoercionErrors
-            );
-            if (count($errors ?? []) > 0) {
-                throw new Error(implode(
-                    "\n\n",
-                    array_map(
-                        static function ($error) {
-                            return $error->getMessage();
-                        },
-                        $errors
-                    )
-                ));
-            }
-            if ($directiveNode->name->value === 'include') {
-                $directive = Directive::includeDirective();
-                /** @var bool $directiveArgsIf */
-                $directiveArgsIf = Values::getArgumentValues($directive, $directiveNode, $variableValues)['if'];
 
-                return ! $directiveArgsIf;
-            }
-            if ($directiveNode->name->value === Directive::SKIP_NAME) {
-                $directive = Directive::skipDirective();
-                /** @var bool $directiveArgsIf */
-                $directiveArgsIf = Values::getArgumentValues($directive, $directiveNode, $variableValues)['if'];
-
-                return $directiveArgsIf;
+            $args = Values::getArgumentValues(Directive::skipDirective(), $directiveNode, $variableValues);
+            if ($args['if'] === true) {
+                return true;
             }
         }
 
         return false;
+    }
+
+    /**
+     * Coerces the variable values of the operation being analyzed once.
+     *
+     * Returns null when coercion failed, after reporting the coercion errors to the validation context.
+     *
+     * @return mixed[]|null
+     */
+    private function getCoercedVariableValues() : ?array
+    {
+        if ($this->variableCoercionFailed) {
+            return null;
+        }
+
+        if ($this->coercedVariableValues !== null) {
+            return $this->coercedVariableValues;
+        }
+
+        [$errors, $variableValues] = Values::getVariableValues(
+            $this->context->getSchema(),
+            $this->variableDefs,
+            $this->getRawVariableValues(),
+            $this->maxCoercionErrors
+        );
+        if (count($errors ?? []) > 0) {
+            $this->variableCoercionFailed = true;
+
+            foreach ($errors as $error) {
+                $this->context->reportError($error);
+            }
+
+            return null;
+        }
+
+        return $this->coercedVariableValues = $variableValues ?? [];
     }
 
     public function getRawVariableValues()
@@ -249,40 +345,23 @@ class QueryComplexity extends QuerySecurityRule
         $this->maxCoercionErrors = $maxCoercionErrors;
     }
 
-    private function buildFieldArguments(FieldNode $node)
+    /**
+     * @return mixed[]
+     */
+    private function buildFieldArguments(FieldNode $node, FieldDefinition $fieldDef) : array
     {
-        $rawVariableValues = $this->getRawVariableValues();
-        $astFieldInfo      = $this->astFieldInfo($node);
-        $fieldDef          = $astFieldInfo[1];
-
-        $args = [];
-
-        if ($fieldDef instanceof FieldDefinition) {
-            [$errors, $variableValues] = Values::getVariableValues(
-                $this->context->getSchema(),
-                $this->variableDefs,
-                $rawVariableValues,
-                $this->maxCoercionErrors
-            );
-
-            if (count($errors ?? []) > 0) {
-                throw new Error(implode(
-                    "\n\n",
-                    array_map(
-                        static function ($error) {
-                            return $error->getMessage();
-                        },
-                        $errors
-                    )
-                ));
-            }
-
-            $args = Values::getArgumentValues($fieldDef, $node, $variableValues);
+        $variableValues = $this->getCoercedVariableValues();
+        if ($variableValues === null) {
+            return [];
         }
 
-        return $args;
+        return Values::getArgumentValues($fieldDef, $node, $variableValues);
     }
 
+    /**
+     * Complexity of the first operation exceeding the limit.
+     * When no operation exceeds the limit, complexity of the last operation.
+     */
     public function getQueryComplexity()
     {
         return $this->complexity;

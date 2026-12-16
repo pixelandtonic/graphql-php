@@ -2,13 +2,13 @@
 
 This is a PHP port of [Query Complexity Analysis](http://sangria-graphql.org/learn/#query-complexity-analysis) in Sangria implementation.
 
-Complexity analysis is a separate validation rule which calculates query complexity score before execution.
+Complexity analysis calculates the complexity score of the operation to execute, after validation and before execution.
 Every field in the query gets a default score 1 (including ObjectType nodes). Total complexity of the 
 query is the sum of all field scores. For example, the complexity of introspection query is **109**.
 
 If this score exceeds a threshold, a query is not executed and an error is returned instead.
 
-Complexity analysis is disabled by default. To enabled it, add validation rule:
+Complexity analysis is disabled by default. To enable it, add the validation rule:
 
 ```php
 <?php
@@ -22,6 +22,32 @@ DocumentValidator::addRule($rule);
 GraphQL::executeQuery(/*...*/);
 ```
 This will set the rule globally. Alternatively, you can provide validation rules [per execution](executing-queries.md#custom-validation-rules).
+Instead of the rule, you can pass the `maxQueryComplexity` execution option.
+Setting both throws an error.
+
+```php
+<?php
+use GraphQL\GraphQL;
+use GraphQL\Server\ServerConfig;
+
+GraphQL::executeQuery($schema, $query, null, null, $variables, $operationName, null, null, ['maxQueryComplexity' => 100]);
+
+ServerConfig::create()->setExecutionOptions(['maxQueryComplexity' => 100]);
+```
+
+`GraphQL::executeQuery()`, `GraphQL::promiseToExecute()` and `StandardServer` take the `QueryComplexity` rule out of validation.
+They calculate the complexity of the operation to execute only, so operations of the document that do not run no longer reject it.
+`getQueryComplexity()` of the rule returns that complexity.
+A subclass of `QueryComplexity` stays in validation, which checks every operation of the document.
+
+To get the score yourself, for example to charge it against a client's rate limit, or when you validate documents yourself, call `Complexity::calculate()`:
+
+```php
+<?php
+use GraphQL\Executor\Complexity;
+
+[$errors, $complexity] = Complexity::calculate($schema, $document, $variables, $operationName);
+```
 
 To customize field score add **complexity** function to field definition:
 ```php
@@ -47,6 +73,10 @@ $type = new ObjectType([
     ]
 ]);
 ```
+
+The analysis calculates each fragment once per operation.
+It does not call the **complexity** function when `$childrenComplexity` already exceeds the maximum, because the query is rejected anyway, and it counts a negative result as 0.
+The function must return an `int` for every `$childrenComplexity` up to the maximum and every argument a client can send, for example by limiting `limit` to a range where the product does not overflow.
 
 # Limiting Query Depth
 

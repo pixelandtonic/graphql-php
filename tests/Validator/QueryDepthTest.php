@@ -110,6 +110,30 @@ class QueryDepthTest extends QuerySecurityTestCase
         $this->assertTypeNameMetaFieldQuery(1);
     }
 
+    /**
+     * @see https://github.com/webonyx/graphql-php/security/advisories/GHSA-49ch-qr58-h58v
+     */
+    public function testComputesFragmentSpreadOnce() : void
+    {
+        $query = 'query { ...F40 } ' . self::fragmentFanOut(40, 'QueryRoot', 'human { dogs { master { firstName } } }');
+
+        $this->assertMaxValue($query, 2);
+    }
+
+    public function testReportsFragmentCycleInEveryOperation() : void
+    {
+        $query = 'query Cyclic { human { ...C } } query Acyclic { human { firstName } } query CyclicThroughOther { human { ...D } } fragment C on Human { ...C } fragment D on Human { ...C }';
+
+        $this->assertDocumentValidator($query, 7, [$this->createFormattedError(7, 8), $this->createFormattedError(7, 8)]);
+    }
+
+    public function testIsolatesFragmentCycleFromSiblingFragments() : void
+    {
+        $query = 'query Cyclic { human { ...C ...E } } query Acyclic { human { ...E } } fragment C on Human { ...C } fragment E on Human { firstName }';
+
+        $this->assertDocumentValidator($query, 7, [$this->createFormattedError(7, 8)]);
+    }
+
     public function queryDataProvider()
     {
         return [
