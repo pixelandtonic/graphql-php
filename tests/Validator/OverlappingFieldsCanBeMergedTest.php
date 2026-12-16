@@ -11,8 +11,14 @@ use GraphQL\Type\Definition\InterfaceType;
 use GraphQL\Type\Definition\ObjectType;
 use GraphQL\Type\Definition\Type;
 use GraphQL\Type\Schema;
+use GraphQL\Utils\BuildSchema;
 use GraphQL\Validator\DocumentValidator;
 use GraphQL\Validator\Rules\OverlappingFieldsCanBeMerged;
+use function array_fill;
+use function array_reverse;
+use function implode;
+use function str_repeat;
+use const PHP_INT_MAX;
 
 class OverlappingFieldsCanBeMergedTest extends ValidatorTestCase
 {
@@ -1382,5 +1388,240 @@ class OverlappingFieldsCanBeMergedTest extends ValidatorTestCase
                 ),
             ]
         );
+    }
+
+    /**
+     * @param string[] $parts
+     */
+    private static function join(array $parts) : string
+    {
+        return implode(' ', $parts);
+    }
+
+    /**
+     * @return string[]
+     */
+    private static function validateOverlap(string $sdl, string $query, array $options = []) : array
+    {
+        // Some documents nest fragments deeper than the parser allows by default.
+        $errors = DocumentValidator::validate(BuildSchema::build($sdl), Parser::parse($query, ['recursionLimit' => PHP_INT_MAX]), [new OverlappingFieldsCanBeMerged()], null, $options);
+
+        $messages = [];
+        foreach ($errors as $error) {
+            $messages[] = $error->getMessage();
+        }
+
+        return $messages;
+    }
+
+    /**
+     * @see https://github.com/webonyx/graphql-php/security/advisories/GHSA-fc86-6rv6-2jpm
+     */
+    public function testInlineFragmentsDontCauseQuadraticBlowup() : void
+    {
+        $inner = self::join(array_fill(0, 100, '... on Node { x }'));
+        $outer = self::join(array_fill(0, 100, "... on Node { f { {$inner} } }"));
+
+        self::assertSame([], self::validateOverlap('type Query { field: Node } type Node { f: Node, g: Node, x: String }', "{ field { {$outer} } }"));
+    }
+
+    /**
+     * @see https://github.com/webonyx/graphql-php/security/advisories/GHSA-vfv6-vf9f-x8h6
+     */
+    public function testStopsAfterTooManyConflicts() : void
+    {
+        $fields = [];
+        for ($i = 0; $i < 300; $i++) {
+            $fields[] = "f(x: \"{$i}\")";
+        }
+
+        self::assertSame(
+            ['Field conflict limit reached. Validation aborted.'],
+            self::validateOverlap('type Query { f(x: String): String }', '{ ' . self::join($fields) . ' }')
+        );
+    }
+
+    public function testReportsConflictsUpToTheCap() : void
+    {
+        $fields = [];
+        for ($i = 1; $i <= 100; $i++) {
+            $fields[] = "a{$i}: f(x: 1) a{$i}: f(x: 2)";
+        }
+
+        self::assertCount(100, self::validateOverlap('type Query { f(x: Int): Int }', '{ ' . self::join($fields) . ' }'));
+    }
+
+    public function testLowersTheConflictCapWithMaxFieldConflicts() : void
+    {
+        self::assertSame(
+            ['Field conflict limit reached. Validation aborted.'],
+            self::validateOverlap('type Query { f(x: Int): Int }', '{ a: f(x: 1) a: f(x: 2) b: f(x: 1) b: f(x: 2) }', ['maxFieldConflicts' => 1])
+        );
+    }
+
+    /**
+     * @see https://github.com/webonyx/graphql-php/security/advisories/GHSA-vfv6-vf9f-x8h6
+     */
+    public function testStopsComparingFragmentsAfterTooManyComparisons() : void
+    {
+        $spreads   = [];
+        $fragments = [];
+        for ($i = 0; $i < 1000; $i++) {
+            $spreads[]   = "...F{$i}";
+            $fragments[] = "fragment F{$i} on Query { hello }";
+        }
+
+        self::assertSame(
+            ['Field comparison work limit reached. Validation aborted.'],
+            self::validateOverlap('type Query { hello: String }', '{ ' . self::join($spreads) . ' } ' . self::join($fragments))
+        );
+    }
+
+    public function testStopsComparingUndefinedFragments() : void
+    {
+        $spreads = [];
+        for ($i = 0; $i < 1500; $i++) {
+            $spreads[] = "...F{$i}";
+        }
+
+        self::assertSame(
+            ['Field comparison work limit reached. Validation aborted.'],
+            self::validateOverlap('type Query { hello: String }', '{ ' . self::join($spreads) . ' }')
+        );
+    }
+
+    public function testStopsAfterTooManyFieldComparisons() : void
+    {
+        $fields = [];
+        for ($i = 0; $i < 20; $i++) {
+            $fields[] = "node { id{$i}: id }";
+        }
+
+        self::assertSame(
+            ['Field comparison work limit reached. Validation aborted.'],
+            self::validateOverlap('type Query { node: Node } type Node { id: ID }', '{ ' . self::join($fields) . ' }', ['maxFieldComparisonWork' => 100])
+        );
+    }
+
+    public function testChargesComparedArgumentsToTheBudget() : void
+    {
+        $arguments = [];
+        for ($i = 0; $i < 200; $i++) {
+            $arguments[] = "a{$i}: 1";
+        }
+        $reversed = array_reverse($arguments);
+
+        self::assertSame(
+            ['Field comparison work limit reached. Validation aborted.'],
+            self::validateOverlap('type Query { f: Int }', '{ f(' . self::join($arguments) . ') f(' . self::join($reversed) . ') }', ['maxFieldComparisonWork' => 100])
+        );
+    }
+
+    public function testAcceptsSharedFragmentsSpreadByManyFragments() : void
+    {
+        $leafSpreads   = [];
+        $leafFragments = [];
+        $midSpreads    = [];
+        for ($i = 1; $i <= 50; $i++) {
+            $leafSpreads[]   = "...L{$i}";
+            $leafFragments[] = "fragment L{$i} on U { a b }";
+            $midSpreads[]    = "...M{$i}";
+        }
+        $midFragments = [];
+        for ($i = 1; $i <= 50; $i++) {
+            $midFragments[] = "fragment M{$i} on U { c " . self::join($leafSpreads) . ' }';
+        }
+
+        self::assertSame(
+            [],
+            self::validateOverlap('type Query { u: U } type U { a: String, b: String, c: String }', '{ u { ' . self::join($midSpreads) . ' } } ' . self::join($midFragments) . ' ' . self::join($leafFragments))
+        );
+    }
+
+    /**
+     * @see https://github.com/webonyx/graphql-php/security/advisories/GHSA-64g5-xmf8-4gxm
+     */
+    public function testStopsComparingTooDeeplyNestedFragments() : void
+    {
+        self::assertSame(
+            ['Field comparison depth limit reached. Validation aborted.'],
+            self::validateOverlap('type Query { a: A } type A { a: A f(x: Int): Int }', self::fragmentsNestedInFields(1000))
+        );
+    }
+
+    public function testComparesFragmentChainsUpToTheDepthLimit() : void
+    {
+        $sdl = 'type Query { a: A } type A { a: A f(x: Int): Int }';
+
+        $atLimit = self::validateOverlap($sdl, self::fragmentsNestedInFields(256));
+        self::assertCount(1, $atLimit);
+        self::assertStringStartsWith('Fields "a" conflict because subfields "a" conflict because', $atLimit[0]);
+
+        self::assertSame(
+            ['Field comparison depth limit reached. Validation aborted.'],
+            self::validateOverlap($sdl, self::fragmentsNestedInFields(257))
+        );
+    }
+
+    private static function fragmentsNestedInFields(int $depth) : string
+    {
+        $fragments = [];
+        for ($i = 0; $i < $depth; $i++) {
+            $fragments[] = "fragment P{$i} on A { a { ...P" . ($i + 1) . " } } fragment Q{$i} on A { a { ...Q" . ($i + 1) . ' } }';
+        }
+
+        return '{ a { ...P0 ...Q0 } } ' . self::join($fragments) . " fragment P{$depth} on A { f(x: 1) } fragment Q{$depth} on A { f(x: 2) }";
+    }
+
+    public function testAbbreviatesLongConflictMessages() : void
+    {
+        $fields1 = [];
+        $fields2 = [];
+        for ($i = 0; $i < 100; $i++) {
+            $fields1[] = "x{$i}: f(x: 1)";
+            $fields2[] = "x{$i}: f(x: 2)";
+        }
+
+        $errors = DocumentValidator::validate(
+            BuildSchema::build('type Query { a: A } type A { f(x: Int): Int }'),
+            Parser::parse('{ a { ' . self::join($fields1) . ' } a { ' . self::join($fields2) . ' } }'),
+            [new OverlappingFieldsCanBeMerged()]
+        );
+
+        self::assertCount(1, $errors);
+        self::assertStringEndsWith('.... Use different aliases on the fields to fetch both if this was intentional.', $errors[0]->getMessage());
+        self::assertCount(40, $errors[0]->getLocations());
+    }
+
+    public function testDeduplicatesRepeatedFieldsWithSubSelections() : void
+    {
+        $fields = str_repeat('node { __typename } ', 400);
+
+        self::assertSame([], self::validateOverlap('type Query { node: Node } type Node { id: ID }', "{ {$fields} }"));
+    }
+
+    public function testKeepsRepeatedFieldsWithDifferentlyAliasedSubfields() : void
+    {
+        self::assertCount(1, self::validateOverlap('type Query { a: A } type A { f: Int g: Int h: Int }', '{ a { f: g } a { g } a { g: h } }'));
+    }
+
+    public function testKeepsRepeatedFieldsWithInlineFragmentsOnDifferentTypes() : void
+    {
+        self::assertCount(1, self::validateOverlap(
+            'interface I { id: ID } type A implements I { id: ID, v: Int } type B implements I { id: ID, v: String } type Query { i: I }',
+            '{ i { ... on A { v } } i { ... on B { v } } }'
+        ));
+    }
+
+    public function testReleasesCachesAfterAbortedValidation() : void
+    {
+        $schema = BuildSchema::build('type Query { f(x: Int): Int }');
+        $rule   = new OverlappingFieldsCanBeMerged();
+        $query  = Parser::parse('{ ...A ...B } fragment A on Query { f(x: 1) } fragment B on Query { f(x: 2) }');
+
+        DocumentValidator::validate($schema, $query, [$rule], null, ['maxFieldConflicts' => 0]);
+
+        // The pair A, B must be compared again in a new validation instead of being skipped as already compared.
+        self::assertCount(1, DocumentValidator::validate($schema, $query, [$rule]));
     }
 }

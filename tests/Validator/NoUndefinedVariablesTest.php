@@ -427,4 +427,26 @@ class NoUndefinedVariablesTest extends ValidatorTestCase
             ]
         );
     }
+
+    /**
+     * Operations that spread the same fragments share their fragments' variable usages, but not their own.
+     */
+    public function testKeepsOperationVariablesSeparateAcrossSharedFragments() : void
+    {
+        $this->expectPassesRule(
+            new NoUndefinedVariables(),
+            '
+      query Foo($a: String, $b: String) {
+        field(b: $b)
+        ...FragA
+      }
+      query Bar($a: String) {
+        ...FragA
+      }
+      fragment FragA on Type {
+        field(a: $a)
+      }
+        '
+        );
+    }
 }

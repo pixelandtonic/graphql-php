@@ -11,6 +11,7 @@ use GraphQL\Language\Visitor;
 use GraphQL\Type\Definition\Type;
 use GraphQL\Type\Schema;
 use GraphQL\Utils\TypeInfo;
+use GraphQL\Utils\Utils;
 use GraphQL\Validator\Rules\DisableIntrospection;
 use GraphQL\Validator\Rules\ExecutableDefinitions;
 use GraphQL\Validator\Rules\FieldsOnCorrectType;
@@ -49,6 +50,7 @@ use Throwable;
 use function array_filter;
 use function array_merge;
 use function count;
+use function func_get_args;
 use function is_array;
 use function sprintf;
 
@@ -69,9 +71,33 @@ use function sprintf;
  *
  * Optionally a custom TypeInfo instance may be provided. If not provided, one
  * will be created from the provided schema.
+ * Do not reuse a TypeInfo after validation aborted.
+ *
+ * Validation options may be passed as an array after the TypeInfo.
+ * They are not a declared parameter, so subclasses that override validate() with its 14.x signature keep working.
+ *
+ * - **maxErrors**:
+ *   Validation aborts with the additional error `Too many validation errors, error limit reached. Validation aborted.` once it finds more errors than this.
+ *   Defaults to 100.
+ * - **maxFragmentWork**:
+ *   Validation aborts with the error `Fragment work limit reached. Validation aborted.` once its rules walk more fragment spreads, fragments and variable usages than this while following fragments.
+ *   Defaults to 50000.
+ * - **maxFieldComparisonWork**:
+ *   Validation aborts with the error `Field comparison work limit reached. Validation aborted.` once OverlappingFieldsCanBeMerged compares more field pairs, fragment pairs, response names, arguments and types than this.
+ *   Defaults to 1000000.
+ * - **maxFieldConflicts**:
+ *   Validation aborts with the error `Field conflict limit reached. Validation aborted.` once OverlappingFieldsCanBeMerged finds more conflicting fields than this.
+ *   Defaults to 100.
+ *
+ * OverlappingFieldsCanBeMerged also aborts with the error `Field comparison depth limit reached. Validation aborted.` once it nests comparisons more than 256 levels deep.
  */
 class DocumentValidator
 {
+    public const DEFAULT_MAX_ERRORS                = 100;
+    public const DEFAULT_MAX_FRAGMENT_WORK         = 50000;
+    public const DEFAULT_MAX_FIELD_COMPARISON_WORK = 1000000;
+    public const DEFAULT_MAX_FIELD_CONFLICTS       = 100;
+
     /** @var ValidationRule[] */
     private static $rules = [];
 
@@ -89,6 +115,7 @@ class DocumentValidator
 
     /**
      * Primary method for query validation. See class description for details.
+     * Pass validation options as an array after $typeInfo.
      *
      * @param ValidationRule[]|null $rules
      *
@@ -112,8 +139,10 @@ class DocumentValidator
         }
 
         $typeInfo = $typeInfo ?? new TypeInfo($schema);
+        $options  = func_get_args()[4] ?? [];
+        Utils::invariant(is_array($options), 'Validation options must be an array.');
 
-        return static::visitUsingRules($schema, $typeInfo, $ast, $rules);
+        return static::visitUsingRules($schema, $typeInfo, $ast, $rules, $options);
     }
 
     /**
@@ -209,6 +238,7 @@ class DocumentValidator
     /**
      * This uses a specialized visitor which runs multiple visitors in parallel,
      * while maintaining the visitor skip and break API.
+     * Pass validation options as an array after $rules, see the class description.
      *
      * @param ValidationRule[] $rules
      *
@@ -216,12 +246,19 @@ class DocumentValidator
      */
     public static function visitUsingRules(Schema $schema, TypeInfo $typeInfo, DocumentNode $documentNode, array $rules)
     {
-        $context  = new ValidationContext($schema, $documentNode, $typeInfo);
-        $visitors = [];
-        foreach ($rules as $rule) {
-            $visitors[] = $rule->getVisitor($context);
+        $options = func_get_args()[4] ?? [];
+        Utils::invariant(is_array($options), 'Validation options must be an array.');
+
+        $context = new ValidationContext($schema, $documentNode, $typeInfo, $options);
+        try {
+            $visitors = [];
+            foreach ($rules as $rule) {
+                $visitors[] = $rule->getVisitor($context);
+            }
+            Visitor::visit($documentNode, Visitor::visitWithTypeInfo($typeInfo, Visitor::visitInParallel($visitors)));
+        } catch (ValidationAborted $e) {
+            // The context already holds the error that names the limit.
         }
-        Visitor::visit($documentNode, Visitor::visitWithTypeInfo($typeInfo, Visitor::visitInParallel($visitors)));
 
         return $context->getErrors();
     }

@@ -43,4 +43,13 @@ class SuggestionListTest extends TestCase
             ['abc', 'ab', 'a']
         );
     }
+
+    /**
+     * @see https://github.com/webonyx/graphql-php/security/advisories/GHSA-x958-wpc5-3pwf
+     */
+    public function testSkipsOptionsOfVeryDifferentLength() : void
+    {
+        self::assertSame([], Utils::suggestionList(str_repeat('a', 100000), ['RED', 'GREEN']));
+        self::assertSame(['RED'], Utils::suggestionList('REDD', ['RED', 'GREEN']));
+    }
 }

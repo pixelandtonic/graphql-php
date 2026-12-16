@@ -306,11 +306,6 @@ parameters:
 			path: src/Utils/ASTDefinitionBuilder.php
 
 		-
-			message: "#^Only booleans are allowed in &&, array\\<bool\\>\\|null given on the left side\\.$#"
-			count: 1
-			path: src/Utils/PairSet.php
-
-		-
 			message: "#^Only booleans are allowed in an if condition, GraphQL\\\\Type\\\\Definition\\\\Type\\|null given\\.$#"
 			count: 1
 			path: src/Utils/SchemaExtender.php
@@ -451,11 +446,6 @@ parameters:
 			path: src/Validator/Rules/KnownFragmentNames.php
 
 		-
-			message: "#^Only booleans are allowed in an if condition, GraphQL\\\\Language\\\\AST\\\\FragmentDefinitionNode\\|null given\\.$#"
-			count: 1
-			path: src/Validator/Rules/NoFragmentCycles.php
-
-		-
 			message: "#^Only booleans are allowed in a ternary operator condition, GraphQL\\\\Language\\\\AST\\\\NameNode\\|null given\\.$#"
 			count: 1
 			path: src/Validator/Rules/OverlappingFieldsCanBeMerged.php
@@ -467,16 +457,6 @@ parameters:
 
 		-
 			message: "#^Only booleans are allowed in a negated boolean, array\\|null given\\.$#"
-			count: 2
-			path: src/Validator/Rules/OverlappingFieldsCanBeMerged.php
-
-		-
-			message: "#^Only booleans are allowed in a negated boolean, GraphQL\\\\Language\\\\AST\\\\ArgumentNode\\|null given\\.$#"
-			count: 1
-			path: src/Validator/Rules/OverlappingFieldsCanBeMerged.php
-
-		-
-			message: "#^Only booleans are allowed in a negated boolean, GraphQL\\\\Language\\\\AST\\\\Node given\\.$#"
 			count: 2
 			path: src/Validator/Rules/OverlappingFieldsCanBeMerged.php
 
@@ -574,11 +554,6 @@ parameters:
 			message: "#^Only booleans are allowed in &&, GraphQL\\\\Language\\\\AST\\\\ValueNode\\|null given on the left side\\.$#"
 			count: 1
 			path: src/Validator/Rules/VariablesInAllowedPosition.php
-
-		-
-			message: "#^Only booleans are allowed in a negated boolean, GraphQL\\\\Language\\\\AST\\\\FragmentDefinitionNode\\|null given\\.$#"
-			count: 1
-			path: src/Validator/ValidationContext.php
 
 		-
 			message: "#^Only booleans are allowed in a negated boolean, array\\<GraphQL\\\\Language\\\\AST\\\\FragmentDefinitionNode\\> given\\.$#"

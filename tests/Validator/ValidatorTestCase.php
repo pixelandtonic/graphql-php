@@ -22,6 +22,17 @@ use function array_map;
 
 abstract class ValidatorTestCase extends TestCase
 {
+    protected static function operationsSpreadingDistinctFragmentsAndOneLargeFragment() : string
+    {
+        $operations = [];
+        for ($i = 1; $i <= 100; $i++) {
+            $operations[] = "query Q{$i} { ...Large ...F{$i} } fragment F{$i} on QueryRoot { dog { name } }";
+        }
+        $spreads = str_repeat('...Leaf ', 1000);
+
+        return implode(' ', $operations) . " fragment Large on QueryRoot { {$spreads} } fragment Leaf on QueryRoot { dog { name } }";
+    }
+
     protected function expectPassesRule($rule, $queryString, $options = []) : void
     {
         $this->expectValid(self::getTestSchema(), [$rule], $queryString, $options);
