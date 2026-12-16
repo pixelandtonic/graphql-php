@@ -336,11 +336,11 @@ class OverlappingFieldsCanBeMerged extends ValidationRule
     }
 
     /**
-     * @phpstan-param array<int, FieldInfo> $fields
+     * @param mixed[][] $fields
      *
      * @throws \JsonException
      *
-     * @phpstan-return array<int, FieldInfo>
+     * @return mixed[][]
      */
     protected function deduplicateFields(array $fields): array
     {
@@ -358,7 +358,7 @@ class OverlappingFieldsCanBeMerged extends ValidationRule
     }
 
     /**
-     * @phpstan-param FieldInfo $field
+     * @param mixed[] $field
      *
      * @throws \JsonException
      */
@@ -367,11 +367,11 @@ class OverlappingFieldsCanBeMerged extends ValidationRule
         [$parentType, $ast] = $field;
 
         $parentTypeId = $parentType !== null
-            ? spl_object_id($parentType)
+            ? spl_object_hash($parentType)
             : '';
         $name = $ast->name->value;
         $selectionSetId = $ast->selectionSet !== null
-            ? spl_object_id($ast->selectionSet)
+            ? spl_object_hash($ast->selectionSet)
             : '';
 
         $fingerprint = "{$parentTypeId}:{$name}:{$selectionSetId}";

@@ -1351,7 +1351,7 @@ class OverlappingFieldsCanBeMergedTest extends ValidatorTestCase
         self::assertNotEmpty($errors);
         self::assertStringContainsString(
             'name and nickname are different fields',
-            $errors[0]->getMessage(),
+            $errors[0]->getMessage()
         );
     }
 
