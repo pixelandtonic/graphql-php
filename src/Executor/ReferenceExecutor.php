@@ -46,6 +46,7 @@ use function array_merge;
 use function array_reduce;
 use function array_values;
 use function count;
+use function func_get_args;
 use function get_class;
 use function is_array;
 use function is_callable;
@@ -85,9 +86,10 @@ class ReferenceExecutor implements ExecutorImplementation
         $contextValue,
         $variableValues,
         ?string $operationName,
-        callable $fieldResolver,
-        array $options = []
+        callable $fieldResolver
     ) : ExecutorImplementation {
+        // Execution options arrive as an extra argument, so subclasses that override this method with the 14.x signature keep working.
+        $options = func_get_args()[8] ?? [];
         $exeContext = static::buildExecutionContext(
             $schema,
             $documentNode,
@@ -139,10 +141,11 @@ class ReferenceExecutor implements ExecutorImplementation
         $rawVariableValues,
         ?string $operationName = null,
         ?callable $fieldResolver = null,
-        ?PromiseAdapter $promiseAdapter = null,
-        int $maxCoercionErrors = Values::DEFAULT_MAX_ERRORS
+        ?PromiseAdapter $promiseAdapter = null
     ) {
-        $errors    = [];
+        // The coercion error limit arrives as an extra argument, so subclasses that override this method with the 14.x signature keep working.
+        $maxCoercionErrors = (int) (func_get_args()[8] ?? Values::DEFAULT_MAX_ERRORS);
+        $errors            = [];
         $fragments = [];
         /** @var OperationDefinitionNode|null $operation */
         $operation                    = null;

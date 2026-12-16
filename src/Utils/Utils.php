@@ -356,7 +356,7 @@ class Utils
     /**
      * @param mixed $var
      *
-     * @return string
+     * @return string|false false when an array cannot be encoded as JSON
      */
     public static function printSafeJson($var)
     {

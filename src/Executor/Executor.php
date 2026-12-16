@@ -12,6 +12,7 @@ use GraphQL\Executor\Promise\PromiseAdapter;
 use GraphQL\Language\AST\DocumentNode;
 use GraphQL\Type\Definition\ResolveInfo;
 use GraphQL\Type\Schema;
+use function count;
 use function is_array;
 use function is_object;
 
@@ -62,7 +63,7 @@ class Executor
 
     /**
      * Set a custom executor implementation factory.
-     * It receives the execution options as its last argument.
+     * When a caller passes execution options, it receives them as a ninth argument.
      */
     public static function setImplementationFactory(callable $implementationFactory)
     {
@@ -153,8 +154,7 @@ class Executor
     ) {
         $factory = self::$implementationFactory;
 
-        /** @var ExecutorImplementation $executor */
-        $executor = $factory(
+        $arguments = [
             $promiseAdapter,
             $schema,
             $documentNode,
@@ -163,8 +163,14 @@ class Executor
             $variableValues,
             $operationName,
             $fieldResolver ?? self::$defaultFieldResolver,
-            $options
-        );
+        ];
+        // Factories registered for 14.x take eight arguments, so they only receive options when a caller passes some.
+        if (count($options) > 0) {
+            $arguments[] = $options;
+        }
+
+        /** @var ExecutorImplementation $executor */
+        $executor = $factory(...$arguments);
 
         return $executor->doExecute();
     }

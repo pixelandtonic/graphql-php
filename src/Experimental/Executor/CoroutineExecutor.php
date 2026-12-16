@@ -38,6 +38,7 @@ use SplQueue;
 use stdClass;
 use Throwable;
 use function count;
+use function func_get_args;
 use function is_array;
 use function is_string;
 use function sprintf;
@@ -135,9 +136,11 @@ class CoroutineExecutor implements Runtime, ExecutorImplementation
         $contextValue,
         $variableValues,
         ?string $operationName,
-        callable $fieldResolver,
-        array $options = []
+        callable $fieldResolver
     ) {
+        // Execution options arrive as an extra argument, so subclasses that override this method with the 14.x signature keep working.
+        $options = func_get_args()[8] ?? [];
+
         return new static(
             $promiseAdapter,
             $schema,

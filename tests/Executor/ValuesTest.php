@@ -17,7 +17,10 @@ use GraphQL\Type\Definition\InputObjectType;
 use GraphQL\Type\Definition\ObjectType;
 use GraphQL\Type\Definition\Type;
 use GraphQL\Type\Schema;
+use JsonSerializable;
 use PHPUnit\Framework\TestCase;
+use ReturnTypeWillChange;
+use RuntimeException;
 use function array_fill;
 use function array_map;
 use function count;
@@ -250,6 +253,33 @@ class ValuesTest extends TestCase
             'Variable "$input" got invalid value {"unknown":"' . str_repeat('x', 985) . '...; Field "unknown" is not defined by type TestInput.',
             $errors[0]->getMessage()
         );
+    }
+
+    public function testSkipsPrintingVariablesBeyondTheLimit() : void
+    {
+        $unprintable = new class implements JsonSerializable {
+            /**
+             * @return mixed
+             */
+            #[ReturnTypeWillChange]
+            public function jsonSerialize()
+            {
+                throw new RuntimeException('Must not be printed.');
+            }
+        };
+
+        [$errors] = self::coerceIntListVariables(['first' => array_fill(0, 50, 'x'), 'second' => [$unprintable]]);
+
+        self::assertCount(51, $errors);
+        self::assertSame('Too many errors processing variables, error limit reached. Execution aborted.', $errors[50]->getMessage());
+    }
+
+    public function testReportsVariablesThatCannotBeEncodedAsJson() : void
+    {
+        [$errors] = self::coerceIntListVariables(['first' => ["\xff"]]);
+
+        self::assertCount(1, $errors);
+        self::assertStringStartsWith('Variable "$first" got invalid value ; Expected type Int at value[0]', $errors[0]->getMessage());
     }
 
     public function testAbortsAfterTheGivenMaxErrors() : void

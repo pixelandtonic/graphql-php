@@ -49,6 +49,24 @@ class GraphQLTest extends TestCase
         self::assertSame('Too many errors processing variables, error limit reached. Execution aborted.', $result->errors[1]->getMessage());
     }
 
+    public function testExecuteQueryKeepsTheQueryComplexityCoercionLimit() : void
+    {
+        $schema = new Schema([
+            'query' => new ObjectType([
+                'name'   => 'Query',
+                'fields' => ['test' => Type::string()],
+            ]),
+        ]);
+        $rule   = new QueryComplexity(100);
+        $rule->setMaxCoercionErrors(7);
+
+        GraphQL::executeQuery($schema, '{ test }', null, null, null, null, null, [$rule]);
+        self::assertSame(7, $rule->getMaxCoercionErrors());
+
+        GraphQL::executeQuery($schema, '{ test }', null, null, null, null, null, [$rule], ['maxCoercionErrors' => 1]);
+        self::assertSame(7, $rule->getMaxCoercionErrors());
+    }
+
     public function testExecuteQueryPassesMaxCoercionErrorsToQueryComplexity() : void
     {
         $schema = new Schema([

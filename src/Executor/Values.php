@@ -129,10 +129,15 @@ class Values
                         /** @var Error[] $coercionErrors */
                         $coercionErrors = $coerced['errors'];
                         if (count($coercionErrors ?? []) > 0) {
+                            if (count($errors) >= $errorLimit) {
+                                $errors[] = self::tooManyErrors();
+                                break;
+                            }
+
                             $messagePrelude = sprintf(
                                 'Variable "$%s" got invalid value %s; ',
                                 $varName,
-                                mb_strimwidth(Utils::printSafeJson($value), 0, self::MAX_INVALID_VALUE_WIDTH, '...', 'UTF-8')
+                                mb_strimwidth((string) Utils::printSafeJson($value), 0, self::MAX_INVALID_VALUE_WIDTH, '...', 'UTF-8')
                             );
 
                             foreach ($coercionErrors as $error) {

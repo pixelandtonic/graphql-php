@@ -10,7 +10,6 @@ use GraphQL\Executor\Executor;
 use GraphQL\Executor\Promise\Adapter\SyncPromiseAdapter;
 use GraphQL\Executor\Promise\Promise;
 use GraphQL\Executor\Promise\PromiseAdapter;
-use GraphQL\Executor\Values;
 use GraphQL\Executor\ReferenceExecutor;
 use GraphQL\Experimental\Executor\CoroutineExecutor;
 use GraphQL\Language\AST\DocumentNode;
@@ -143,14 +142,15 @@ class GraphQL
                 $documentNode = Parser::parse(new Source($source ?? '', 'GraphQL'));
             }
 
-            $maxCoercionErrors = (int) ($executionOptions['maxCoercionErrors'] ?? Values::DEFAULT_MAX_ERRORS);
+            /** @var QueryComplexity[] $queryComplexityRules */
+            $queryComplexityRules = [];
 
             // FIXME
             if (count($validationRules ?? []) === 0) {
                 /** @var QueryComplexity $queryComplexity */
                 $queryComplexity = DocumentValidator::getRule(QueryComplexity::class);
                 $queryComplexity->setRawVariableValues($variableValues);
-                $queryComplexity->setMaxCoercionErrors($maxCoercionErrors);
+                $queryComplexityRules[] = $queryComplexity;
             } else {
                 foreach ($validationRules as $rule) {
                     if (! ($rule instanceof QueryComplexity)) {
@@ -158,11 +158,26 @@ class GraphQL
                     }
 
                     $rule->setRawVariableValues($variableValues);
-                    $rule->setMaxCoercionErrors($maxCoercionErrors);
+                    $queryComplexityRules[] = $rule;
                 }
             }
 
-            $validationErrors = DocumentValidator::validate($schema, $documentNode, $validationRules);
+            // Apply the coercion error limit to this validation only, and keep the rules' own limit otherwise.
+            $previousMaxCoercionErrors = [];
+            if (isset($executionOptions['maxCoercionErrors'])) {
+                foreach ($queryComplexityRules as $index => $rule) {
+                    $previousMaxCoercionErrors[$index] = $rule->getMaxCoercionErrors();
+                    $rule->setMaxCoercionErrors((int) $executionOptions['maxCoercionErrors']);
+                }
+            }
+
+            try {
+                $validationErrors = DocumentValidator::validate($schema, $documentNode, $validationRules);
+            } finally {
+                foreach ($previousMaxCoercionErrors as $index => $maxCoercionErrors) {
+                    $queryComplexityRules[$index]->setMaxCoercionErrors($maxCoercionErrors);
+                }
+            }
 
             if (count($validationErrors) > 0) {
                 return $promiseAdapter->createFulfilled(

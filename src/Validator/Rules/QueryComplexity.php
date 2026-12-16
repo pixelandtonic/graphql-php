@@ -239,6 +239,11 @@ class QueryComplexity extends QuerySecurityRule
         $this->rawVariableValues = $rawVariableValues ?? [];
     }
 
+    public function getMaxCoercionErrors() : int
+    {
+        return $this->maxCoercionErrors;
+    }
+
     public function setMaxCoercionErrors(int $maxCoercionErrors) : void
     {
         $this->maxCoercionErrors = $maxCoercionErrors;
