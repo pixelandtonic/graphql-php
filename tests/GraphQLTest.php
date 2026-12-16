@@ -5,15 +5,21 @@ declare(strict_types=1);
 namespace GraphQL\Tests;
 
 use Closure;
+use GraphQL\Executor\ExecutionResult;
+use GraphQL\Executor\Executor;
 use GraphQL\Executor\Promise\Adapter\SyncPromiseAdapter;
 use GraphQL\Executor\Promise\Promise;
+use GraphQL\Executor\Promise\PromiseAdapter;
 use GraphQL\GraphQL;
+use GraphQL\Language\AST\DocumentNode;
+use GraphQL\Language\Parser;
 use GraphQL\Type\Definition\ObjectType;
 use GraphQL\Type\Definition\Type;
 use GraphQL\Type\Schema;
 use GraphQL\Validator\DocumentValidator;
 use GraphQL\Validator\Rules\QueryComplexity;
 use PHPUnit\Framework\TestCase;
+use function func_get_args;
 use function sprintf;
 
 class GraphQLTest extends TestCase
@@ -189,5 +195,80 @@ class GraphQLTest extends TestCase
         $promise = GraphQL::promiseToExecute($promiseAdapter, $schema, '{ sayHi(name: "John") }');
         $result  = $promiseAdapter->wait($promise);
         self::assertSame(['data' => ['sayHi' => 'Hi John!']], $result->toArray());
+    }
+
+    /**
+     * Subclasses written for 14.x override these methods without the execution options parameter.
+     */
+    public function testSubclassesCanOverrideEntryPointsWith14xSignatures() : void
+    {
+        $graphQL = new class extends GraphQL {
+            public static function executeQuery(
+                Schema $schema,
+                $source,
+                $rootValue = null,
+                $contextValue = null,
+                $variableValues = null,
+                ?string $operationName = null,
+                ?callable $fieldResolver = null,
+                ?array $validationRules = null
+            ) : ExecutionResult {
+                return parent::executeQuery(...func_get_args());
+            }
+
+            public static function promiseToExecute(
+                PromiseAdapter $promiseAdapter,
+                Schema $schema,
+                $source,
+                $rootValue = null,
+                $context = null,
+                $variableValues = null,
+                ?string $operationName = null,
+                ?callable $fieldResolver = null,
+                ?array $validationRules = null
+            ) : Promise {
+                return parent::promiseToExecute(...func_get_args());
+            }
+        };
+        $executor = new class extends Executor {
+            public static function execute(
+                Schema $schema,
+                DocumentNode $documentNode,
+                $rootValue = null,
+                $contextValue = null,
+                $variableValues = null,
+                $operationName = null,
+                ?callable $fieldResolver = null
+            ) {
+                return parent::execute(...func_get_args());
+            }
+
+            public static function promiseToExecute(
+                PromiseAdapter $promiseAdapter,
+                Schema $schema,
+                DocumentNode $documentNode,
+                $rootValue = null,
+                $contextValue = null,
+                $variableValues = null,
+                $operationName = null,
+                ?callable $fieldResolver = null
+            ) {
+                return parent::promiseToExecute(...func_get_args());
+            }
+        };
+
+        $schema = new Schema([
+            'query' => new ObjectType([
+                'name'   => 'Query',
+                'fields' => ['test' => ['type' => Type::string(), 'resolve' => static function () : string {
+                    return 'ok';
+                },
+                ],
+                ],
+            ]),
+        ]);
+
+        self::assertSame(['data' => ['test' => 'ok']], $graphQL::executeQuery($schema, '{ test }')->toArray());
+        self::assertSame(['data' => ['test' => 'ok']], $executor::execute($schema, Parser::parse('{ test }'))->toArray());
     }
 }

@@ -12,7 +12,9 @@ use GraphQL\Executor\Promise\PromiseAdapter;
 use GraphQL\Language\AST\DocumentNode;
 use GraphQL\Type\Definition\ResolveInfo;
 use GraphQL\Type\Schema;
+use GraphQL\Utils\Utils;
 use function count;
+use function func_get_args;
 use function is_array;
 use function is_object;
 
@@ -76,6 +78,9 @@ class Executor
      * Always returns ExecutionResult and never throws.
      * All errors which occur during operation execution are collected in `$result->errors`.
      *
+     * Pass execution options as an array after $fieldResolver. They are not a declared parameter,
+     * so subclasses that override this method with its 14.x signature keep working.
+     *
      * Available execution options:
      *
      * maxCoercionErrors: int
@@ -86,7 +91,6 @@ class Executor
      * @param mixed|null                    $contextValue
      * @param array<mixed>|ArrayAccess|null $variableValues
      * @param string|null                   $operationName
-     * @param array<string, mixed>          $options
      *
      * @return ExecutionResult|Promise
      *
@@ -99,9 +103,11 @@ class Executor
         $contextValue = null,
         $variableValues = null,
         $operationName = null,
-        ?callable $fieldResolver = null,
-        array $options = []
+        ?callable $fieldResolver = null
     ) {
+        $options = func_get_args()[7] ?? [];
+        Utils::invariant(is_array($options), 'Execution options must be an array.');
+
         // TODO: deprecate (just always use SyncAdapter here) and have `promiseToExecute()` for other cases
 
         $promiseAdapter = static::getPromiseAdapter();
@@ -131,11 +137,12 @@ class Executor
      *
      * Useful for async PHP platforms.
      *
+     * Pass execution options as an array after $fieldResolver, see execute().
+     *
      * @param mixed|null        $rootValue
      * @param mixed|null        $contextValue
      * @param array<mixed>|null    $variableValues
      * @param string|null          $operationName
-     * @param array<string, mixed> $options        See execute()
      *
      * @return Promise
      *
@@ -149,9 +156,11 @@ class Executor
         $contextValue = null,
         $variableValues = null,
         $operationName = null,
-        ?callable $fieldResolver = null,
-        array $options = []
+        ?callable $fieldResolver = null
     ) {
+        $options = func_get_args()[8] ?? [];
+        Utils::invariant(is_array($options), 'Execution options must be an array.');
+
         $factory = self::$implementationFactory;
 
         $arguments = [
