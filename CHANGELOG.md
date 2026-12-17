@@ -1,6 +1,6 @@
 # Changelog
 
-#### Unreleased
+#### 14.11.10.3
 
 Fixed:
 - Denial of Service via exponential complexity in `QueryComplexity` and `QueryDepth` validation through nested fragment spreads, fixed by computing each fragment once https://github.com/webonyx/graphql-php/security/advisories/GHSA-49ch-qr58-h58v
