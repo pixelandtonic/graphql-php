@@ -1,5 +1,24 @@
 # Changelog
 
+#### Unreleased
+
+Fixed:
+- Denial of Service via exponential complexity in `QueryComplexity` and `QueryDepth` validation through nested fragment spreads, fixed by computing each fragment once https://github.com/webonyx/graphql-php/security/advisories/GHSA-49ch-qr58-h58v
+- Stack overflow in `QueryDepth` validation through fragment cycles https://github.com/webonyx/graphql-php/security/advisories/GHSA-49ch-qr58-h58v
+- Bypass of the `QueryComplexity` limit through variable defaults of another operation in the document, fixed by coercing the variables of each operation separately https://github.com/webonyx/graphql-php/security/advisories/GHSA-g978-23cc-2hqm
+- Denial of Service via quadratic validation cost in `QueryComplexity` from coercing request variables for every field and every operation. `QueryComplexity` coerces the variables of an operation once, and `GraphQL::executeQuery()`, `GraphQL::promiseToExecute()` and `StandardServer` calculate the complexity of the operation to execute only https://github.com/webonyx/graphql-php/security/advisories/GHSA-7xh5-44rv-4vr4
+- Denial of Service via validation cost growing with operations times fragment size in `QueryComplexity`, fixed by counting its work inside fragments toward the `maxFragmentWork` validation option https://github.com/webonyx/graphql-php/security/advisories/GHSA-h682-28vx-h9ff
+
+Added:
+- `Complexity::calculate()` calculates the complexity of the operation that execution selects https://github.com/webonyx/graphql-php/security/advisories/GHSA-7xh5-44rv-4vr4
+- `maxQueryComplexity` execution option of `GraphQL::executeQuery()`, `GraphQL::promiseToExecute()` and `ServerConfig::setExecutionOptions()` https://github.com/webonyx/graphql-php/security/advisories/GHSA-7xh5-44rv-4vr4
+
+Changed:
+- `GraphQL::executeQuery()`, `GraphQL::promiseToExecute()` and `StandardServer` enforce the limit of a `QueryComplexity` rule after validation and only for the operation to execute, so operations that do not run no longer reject the document. Subclasses of `QueryComplexity` stay in validation https://github.com/webonyx/graphql-php/security/advisories/GHSA-7xh5-44rv-4vr4
+- `QueryComplexity` reports variable coercion errors as validation errors with locations instead of throwing one combined error, and reports at most one complexity error per document https://github.com/webonyx/graphql-php/security/advisories/GHSA-g978-23cc-2hqm
+- `QueryComplexity` no longer calls a field's `complexity` function once its children exceed the maximum, and counts a negative result as 0 https://github.com/webonyx/graphql-php/security/advisories/GHSA-49ch-qr58-h58v
+- `QueryDepth` reports a fragment cycle as exceeding the maximum depth https://github.com/webonyx/graphql-php/security/advisories/GHSA-49ch-qr58-h58v
+
 #### 14.11.10.2
 
 Fixed:

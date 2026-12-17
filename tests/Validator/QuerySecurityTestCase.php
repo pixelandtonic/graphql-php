@@ -13,6 +13,7 @@ use GraphQL\Validator\Rules\QuerySecurityRule;
 use InvalidArgumentException;
 use PHPUnit\Framework\TestCase;
 use function array_map;
+use function str_repeat;
 
 abstract class QuerySecurityTestCase extends TestCase
 {
@@ -66,6 +67,21 @@ abstract class QuerySecurityTestCase extends TestCase
         self::assertEquals($expectedErrors, array_map([Error::class, 'formatError'], $errors), $queryString);
 
         return $errors;
+    }
+
+    /**
+     * Builds fragments F0 to F{$levels}, where each fragment spreads the previous one 4 times.
+     *
+     * @see https://github.com/webonyx/graphql-php/security/advisories/GHSA-49ch-qr58-h58v
+     */
+    protected static function fragmentFanOut(int $levels, string $typeCondition, string $leafSelection) : string
+    {
+        $fragments = "fragment F0 on {$typeCondition} { {$leafSelection} }\n";
+        for ($i = 1; $i <= $levels; ++$i) {
+            $fragments .= "fragment F{$i} on {$typeCondition} {" . str_repeat(' ...F' . ($i - 1), 4) . " }\n";
+        }
+
+        return $fragments;
     }
 
     protected function createFormattedError($max, $count, $locations = [])
