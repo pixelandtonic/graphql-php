@@ -1,5 +1,10 @@
 # Changelog
 
+#### Unreleased
+
+Fixed:
+- Denial of Service via quadratic validation time from repeated directive locations and directive arguments in `KnownDirectives` and `KnownArgumentNamesOnDirectives`, fixed by looking up names in sets https://github.com/webonyx/graphql-php/security/advisories/GHSA-xvw9-jpc5-m6cj
+
 #### 14.11.10.3
 
 Fixed:

@@ -5,7 +5,12 @@ declare(strict_types=1);
 namespace GraphQL\Tests\Validator;
 
 use GraphQL\Error\FormattedError;
+use GraphQL\Language\DirectiveLocation;
 use GraphQL\Language\SourceLocation;
+use GraphQL\Type\Definition\Directive;
+use GraphQL\Type\Definition\ObjectType;
+use GraphQL\Type\Definition\Type;
+use GraphQL\Type\Schema;
 use GraphQL\Utils\BuildSchema;
 use GraphQL\Validator\Rules\KnownArgumentNames;
 use GraphQL\Validator\Rules\KnownArgumentNamesOnDirectives;
@@ -412,6 +417,30 @@ class KnownArgumentNamesTest extends ValidatorTestCase
             [new KnownArgumentNamesOnDirectives()],
             $sdl,
             [$this->unknownDirectiveArg('unknown', 'test', [], 2, 37)]
+        );
+    }
+
+    public function testSuggestsNumericArgNameOfDirectiveDefinedInCode() : void
+    {
+        $schema = new Schema([
+            'query' => new ObjectType([
+                'name' => 'Query',
+                'fields' => ['a' => Type::string()],
+            ]),
+            'directives' => [
+                new Directive([
+                    'name' => 'd',
+                    'locations' => [DirectiveLocation::FIELD],
+                    'args' => [['name' => '0', 'type' => Type::int()]],
+                ]),
+            ],
+        ]);
+
+        $this->expectFailsRuleWithSchema(
+            $schema,
+            new KnownArgumentNamesOnDirectives(),
+            '{ a @d(x: 1) }',
+            [$this->unknownDirectiveArg('x', 'd', ['0'], 1, 8)]
         );
     }
 }
